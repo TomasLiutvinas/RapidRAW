@@ -7,7 +7,8 @@ import {
   FolderInput,
   Home,
   Loader2,
-  RefreshCw,
+  LibraryBig,
+  FolderPlus,
   Settings,
   Search,
   Users,
@@ -416,50 +417,79 @@ export default function MainLibrary(props: MainLibraryProps) {
                         t('library.splash.descriptionDesktop')
                       )}
                     </Text>
-                    <div className="flex flex-col w-full max-w-xs gap-4 relative z-10">
+                    <div className="flex w-full max-w-sm flex-col gap-2">
                       {hasLastPath && (
                         <Button
-                          className="rounded-md h-11 w-full flex justify-center items-center shadow-md transition-transform duration-200 hover:scale-[1.01] active:scale-[.98]"
+                          className="min-h-14 w-full !justify-start text-left shadow-md hover:brightness-110"
                           onClick={props.onOpenLibrary}
                           size="lg"
                         >
-                          <RefreshCw size={20} className="mr-2" /> {t('library.splash.openLibrary')}
+                          <LibraryBig size={20} className="mr-1 shrink-0" />
+                          <span>
+                            <span className="block">{t('library.splash.openLibrary')}</span>
+                            <span className="block text-xs font-normal opacity-80">
+                              {t('library.splash.openLibraryDetail')}
+                            </span>
+                          </span>
                         </Button>
                       )}
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-stretch gap-2">
                         <Button
-                          className={`rounded-md grow flex justify-center items-center shadow-md h-11 transition-transform duration-200 hover:scale-[1.01] active:scale-[.98] ${
-                            hasLastPath ? 'bg-surface text-text-primary' : ''
-                          }`}
+                          className={`min-h-14 grow !justify-start text-left shadow-md hover:brightness-110 ${hasLastPath ? 'bg-surface !text-text-primary' : ''}`}
                           onClick={props.onOpenFolder}
                           size="lg"
                         >
-                          <Folder size={20} className="mr-2" />
-                          {props.isAndroid
-                            ? t('library.splash.openLibrary')
-                            : hasLastPath
-                              ? t('library.splash.addFolder')
-                              : t('library.splash.openFolder')}
+                          {hasLastPath && !props.isAndroid ? (
+                            <FolderPlus size={20} className="mr-1 shrink-0" />
+                          ) : (
+                            <Folder size={20} className="mr-1 shrink-0" />
+                          )}
+                          <span>
+                            <span className="block">
+                              {props.isAndroid
+                                ? t('library.splash.openLibrary')
+                                : hasLastPath
+                                  ? t('library.splash.addFolder')
+                                  : t('library.splash.openFolder')}
+                            </span>
+                            {!props.isAndroid && (
+                              <span className="block text-xs font-normal opacity-80">
+                                {hasLastPath ? t('library.splash.addFolderDetail') : t('library.splash.openFolderDetail')}
+                              </span>
+                            )}
+                          </span>
                         </Button>
                         <Button
-                          className="px-3 bg-surface text-text-primary shadow-md h-11 transition-transform duration-200 hover:scale-[1.03] active:scale-[.96]"
+                          className="bg-surface !text-text-primary shadow-md hover:brightness-110"
                           onClick={() => setUI({ isSettingsOpen: true })}
                           size="lg"
+                          aria-label={t('settings.general.title')}
                           data-tooltip={t('settings.general.title')}
                           variant="ghost"
                         >
                           <Settings size={20} />
                         </Button>
                       </div>
-                      {!props.isAndroid && <CameraImportButton />}
                       {!props.isAndroid && (
-                        <Button
-                          className="rounded-md h-11 w-full flex justify-center items-center bg-surface text-text-primary shadow-md transition-transform duration-200 hover:scale-[1.01] active:scale-[.98]"
-                          onClick={props.onBrowseCard}
-                          size="lg"
-                        >
-                          <MemoryStick size={20} className="mr-2" /> Browse SD card safely
-                        </Button>
+                        <div className="mt-2 flex flex-col gap-2 border-t border-text-secondary/20 pt-3">
+                          <Text variant={TextVariants.small} color={TextColors.secondary} weight={TextWeights.bold}>
+                            {t('library.splash.cameraActions')}
+                          </Text>
+                          <CameraImportButton description={t('library.splash.cameraImportDetail')} />
+                          <Button
+                            className="min-h-14 w-full !justify-start bg-surface !text-text-primary text-left shadow-md hover:brightness-110"
+                            onClick={props.onBrowseCard}
+                            size="lg"
+                          >
+                            <MemoryStick size={20} className="mr-1 shrink-0" />
+                            <span>
+                              <span className="block">{t('library.splash.browseCard')}</span>
+                              <span className="block text-xs font-normal text-text-secondary">
+                                {t('library.splash.browseCardDetail')}
+                              </span>
+                            </span>
+                          </Button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -651,7 +681,7 @@ export default function MainLibrary(props: MainLibraryProps) {
                   <Button
                     className="h-12 w-12 bg-transparent text-text-primary shadow-none p-0 flex items-center justify-center"
                     onClick={props.onBrowseCard}
-                    data-tooltip="Browse SD card safely"
+                    data-tooltip={t('library.splash.browseCard')}
                   >
                     <MemoryStick className="w-5 h-5" />
                   </Button>

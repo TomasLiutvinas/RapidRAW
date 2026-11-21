@@ -5,6 +5,8 @@ import clsx from 'clsx';
 import Text from './Text';
 import { TextColors, TextVariants, TextWeights } from '../../types/typography';
 
+// Add data-ctrl-tooltip to any element that needs on-demand help.
+const CTRL_TOOLTIP = 'data-ctrl-tooltip';
 const TOOLTIP_DELAY = 300;
 const OFFSET = 8;
 const TOOLTIP_VIEWPORT_MARGIN = 12;
@@ -17,6 +19,7 @@ interface TooltipData {
   centerX: number;
   y: number;
   isAbove: boolean;
+  isHelp: boolean;
 }
 
 export default function GlobalTooltip() {
@@ -29,6 +32,8 @@ export default function GlobalTooltip() {
   const tooltipIdRef = useRef(0);
 
   useEffect(() => {
+    let helpTarget: HTMLElement | null = null;
+    let activeAttribute: string | null = null;
     const clearTimer = () => {
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
@@ -47,11 +52,13 @@ export default function GlobalTooltip() {
       clearTimer();
       stopWatch();
       targetRef.current = null;
+      activeAttribute = null;
       setTooltip(null);
     };
 
-    const computePosition = (el: HTMLElement): TooltipData | null => {
-      const content = el.getAttribute('data-tooltip');
+    const computePosition = (el: HTMLElement, attribute: string): TooltipData | null => {
+      const content = el.getAttribute(attribute);
+      const isHelp = attribute === CTRL_TOOLTIP;
       if (!content) return null;
 
       const rect = el.getBoundingClientRect();
@@ -59,20 +66,20 @@ export default function GlobalTooltip() {
       let y = rect.bottom + OFFSET;
       let isAbove = false;
 
-      if (y + 40 > window.innerHeight) {
+      if (y + (isHelp ? 110 : 40) > window.innerHeight) {
         y = rect.top - OFFSET;
         isAbove = true;
       }
 
       tooltipIdRef.current += 1;
-      return { id: tooltipIdRef.current, content, centerX, y, isAbove };
+      return { id: tooltipIdRef.current, content, centerX, y, isAbove, isHelp };
     };
 
-    const watchTarget = () => {
+    const watchTarget = (attribute: string) => {
       stopWatch();
       watchIntervalRef.current = setInterval(() => {
         const el = targetRef.current;
-        const content = el?.getAttribute('data-tooltip');
+        const content = el?.getAttribute(attribute);
         if (!el || !document.contains(el) || !content) {
           hide();
           return;
@@ -81,26 +88,14 @@ export default function GlobalTooltip() {
       }, 250);
     };
 
-    const handleMouseOver = (e: MouseEvent) => {
-      const el = (e.target as HTMLElement).closest?.('[data-tooltip]');
-      if (!el || !(el instanceof HTMLElement)) return;
-      if (el === targetRef.current) return;
-
+    const show = (el: HTMLElement, attribute: string) => {
       hide();
-
-      if (!el.getAttribute('data-tooltip')) return;
-
       targetRef.current = el;
+      activeAttribute = attribute;
 
-      timerRef.current = setTimeout(() => {
+      const display = () => {
         timerRef.current = null;
-        const current = targetRef.current;
-        if (!current || !document.contains(current)) {
-          hide();
-          return;
-        }
-
-        const data = computePosition(current);
+        const data = document.contains(el) ? computePosition(el, attribute) : null;
         if (!data) {
           hide();
           return;
@@ -108,11 +103,31 @@ export default function GlobalTooltip() {
 
         setLeftOverride(null);
         setTooltip(data);
-        watchTarget();
-      }, TOOLTIP_DELAY);
+        watchTarget(attribute);
+      };
+
+      if (attribute === CTRL_TOOLTIP) {
+        display();
+      } else {
+        timerRef.current = setTimeout(display, TOOLTIP_DELAY);
+      }
+    };
+
+    const handleMouseOver = (e: MouseEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      helpTarget = target.closest<HTMLElement>(`[${CTRL_TOOLTIP}]`);
+      const attribute = e.ctrlKey && helpTarget ? CTRL_TOOLTIP : 'data-tooltip';
+      const el = attribute === CTRL_TOOLTIP ? helpTarget : target.closest<HTMLElement>('[data-tooltip]');
+      if ((el !== targetRef.current || attribute !== activeAttribute) && el?.getAttribute(attribute)) {
+        show(el, attribute);
+      }
     };
 
     const handleMouseOut = (e: MouseEvent) => {
+      const next = e.relatedTarget;
+      if (helpTarget && (!(next instanceof Node) || !helpTarget.contains(next))) helpTarget = null;
+
       const current = targetRef.current;
       if (!current) return;
 
@@ -130,6 +145,18 @@ export default function GlobalTooltip() {
     const dismiss = () => hide();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') hide();
+      if (e.key === 'Control' && !e.repeat) {
+        if (helpTarget && document.contains(helpTarget)) show(helpTarget, CTRL_TOOLTIP);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Control' && activeAttribute === CTRL_TOOLTIP) hide();
+    };
+
+    const onBlur = () => {
+      helpTarget = null;
+      hide();
     };
 
     document.addEventListener('mouseover', handleMouseOver);
@@ -137,6 +164,8 @@ export default function GlobalTooltip() {
     document.addEventListener('mousedown', dismiss);
     document.addEventListener('scroll', dismiss, true);
     document.addEventListener('keydown', onKey);
+    document.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
 
     return () => {
       document.removeEventListener('mouseover', handleMouseOver);
@@ -144,6 +173,8 @@ export default function GlobalTooltip() {
       document.removeEventListener('mousedown', dismiss);
       document.removeEventListener('scroll', dismiss, true);
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
       clearTimer();
       stopWatch();
     };
@@ -178,6 +209,7 @@ export default function GlobalTooltip() {
       {tooltip && (
         <motion.div
           ref={tooltipRef}
+          role="tooltip"
           key={tooltip.id}
           initial={{ opacity: 0, scale: 0.9, y: tooltip.isAbove ? 5 : -5, x: '-50%' }}
           animate={{ opacity: 1, scale: 1, y: tooltip.isAbove ? -10 : 0, x: '-50%' }}
@@ -188,7 +220,8 @@ export default function GlobalTooltip() {
             'fixed z-10000 pointer-events-none',
             'bg-surface/95',
             'border border-text-secondary/10 shadow-xl rounded-md',
-            'px-2.5 py-1.5 whitespace-nowrap',
+            'px-2.5 py-1.5',
+            tooltip.isHelp ? 'w-max max-w-[min(20rem,calc(100vw-24px))] whitespace-normal' : 'whitespace-nowrap',
             tooltip.isAbove && '-translate-y-full',
           )}
         >

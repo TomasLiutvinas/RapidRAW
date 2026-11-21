@@ -56,8 +56,8 @@ export const mergeAiMaskResults = (
 export const createSubMask = (
   type: Mask,
   imageDimensions: ImageDimensions,
-  mode: SubMaskMode = SubMaskMode.Additive
-) => {
+  mode: SubMaskMode = SubMaskMode.Additive,
+): Omit<SubMask, 'parameters'> & { parameters: Record<string, unknown> & { parts?: string[] } } => {
   const { width, height } = imageDimensions || { width: 1000, height: 1000 };
   const common = {
     id: uuidv4(),

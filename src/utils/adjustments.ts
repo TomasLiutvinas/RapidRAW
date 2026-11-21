@@ -584,13 +584,13 @@ export interface Sections {
 
 export type ActiveTools = Record<string, boolean>;
 
-export const COLOR_LABELS: Array<Color> = [
+export const COLOR_LABELS = [
   { name: 'red', color: '#ef4444' },
   { name: 'yellow', color: '#facc15' },
   { name: 'green', color: '#4ade80' },
   { name: 'blue', color: '#60a5fa' },
   { name: 'purple', color: '#a78bfa' },
-];
+] as const satisfies Color[];
 
 const INITIAL_COLOR_GRADING: ColorGradingProps = {
   balance: 0,
@@ -930,12 +930,12 @@ export const MONOCHROME_ADJUSTMENT_KEYS = [
   'monochromeToning',
 ] as const;
 
-export interface AdjustmentGroup {
-  label: string;
+export interface AdjustmentGroup<Label extends string = string> {
+  label: Label;
   keys: string[];
 }
 
-export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup[]> = {
+const adjustmentGroups = {
   basic: [
     { label: 'adjustments.basic.toneMapper', keys: ['toneMapper'] },
     { label: 'adjustments.basic.exposure', keys: [BasicAdjustment.Exposure] },
@@ -1131,7 +1131,11 @@ export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup[]> = {
     },
   ],
   masks: [{ label: 'modals.copyPaste.groups.masks', keys: ['masks'] }],
-};
+} as const satisfies Record<string, AdjustmentGroup[]>;
+
+type AdjustmentGroupLabel = (typeof adjustmentGroups)[keyof typeof adjustmentGroups][number]['label'];
+
+export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup<AdjustmentGroupLabel>[]> = adjustmentGroups;
 
 export const SPEED_EDIT_ADJUSTMENTS = [
   { id: BasicAdjustment.Exposure, label: 'adjustments.basic.exposure' },
@@ -1166,7 +1170,7 @@ export const COPYABLE_ADJUSTMENT_KEYS: string[] = Object.values(ADJUSTMENT_GROUP
   .flat()
   .flatMap((group) => group.keys);
 
-export const ADJUSTMENT_SECTIONS: Sections = {
+export const ADJUSTMENT_SECTIONS = {
   basic: [
     BasicAdjustment.Brightness,
     BasicAdjustment.Contrast,
@@ -1267,7 +1271,9 @@ export const ADJUSTMENT_SECTIONS: Sections = {
     Effect.MotionBlurLayer,
     Effect.MotionBlurType,
   ],
-};
+} satisfies Sections;
+
+export type AdjustmentSectionId = keyof typeof ADJUSTMENT_SECTIONS;
 
 const SECTION_KEY_OWNERS: Record<string, string> = Object.fromEntries(
   Object.entries(ADJUSTMENT_SECTIONS).flatMap(([section, keys]) => keys.map((key) => [key, section])),
@@ -1319,15 +1325,16 @@ export const omitTonalAdjustments = (adjustments: Adjustments): Adjustments => {
   return result as unknown as Adjustments;
 };
 
-const reconcileOrder = (defaultOrder: string[], order: string[] = []): string[] => {
-  const savedOrder = order.filter((id, index) => defaultOrder.includes(id) && order.indexOf(id) === index);
+const reconcileOrder = <T extends string>(defaultOrder: T[], order: string[] = []): T[] => {
+  const allowed = new Set<string>(defaultOrder);
+  const savedOrder = order.filter((id, index): id is T => allowed.has(id) && order.indexOf(id) === index);
   return [...savedOrder, ...defaultOrder.filter((id) => !savedOrder.includes(id))];
 };
 
-export const getAdjustmentSectionOrder = (order?: string[]): string[] =>
-  reconcileOrder(Object.keys(ADJUSTMENT_SECTIONS), order);
+export const getAdjustmentSectionOrder = (order?: string[]): AdjustmentSectionId[] =>
+  reconcileOrder(Object.keys(ADJUSTMENT_SECTIONS) as AdjustmentSectionId[], order);
 
-export const getVisibleAdjustmentSections = (layout?: AdjustmentLayout): string[] =>
+export const getVisibleAdjustmentSections = (layout?: AdjustmentLayout): AdjustmentSectionId[] =>
   getAdjustmentSectionOrder(layout?.sectionOrder).filter((section) => !layout?.hiddenSections?.includes(section));
 
 export const DEFAULT_HIDDEN_ADJUSTMENT_TOOLS = ['chromaticAberration', 'colorCalibration'];

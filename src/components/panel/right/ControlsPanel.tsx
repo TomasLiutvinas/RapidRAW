@@ -13,6 +13,7 @@ import {
   Adjustments,
   INITIAL_ADJUSTMENTS,
   ADJUSTMENT_SECTIONS,
+  AdjustmentSectionId,
   getActiveTools,
   getVisibleAdjustmentSections,
   isToolActive,
@@ -127,8 +128,7 @@ export default function Controls() {
     setAdjustments(
       (prev: Adjustments) => ({
         ...prev,
-        ...Object.keys(ADJUSTMENT_SECTIONS)
-          .flatMap((s) => ADJUSTMENT_SECTIONS[s])
+        ...Object.values(ADJUSTMENT_SECTIONS).flat()
           .reduce((acc: any, key: string) => {
             acc[key] = INITIAL_ADJUSTMENTS[key as keyof Adjustments];
             return acc;
@@ -160,7 +160,7 @@ export default function Controls() {
     });
   };
 
-  const handleSectionContextMenu = (event: any, sectionName: string) => {
+  const handleSectionContextMenu = (event: any, sectionName: AdjustmentSectionId) => {
     event.preventDefault();
     event.stopPropagation();
 
@@ -292,7 +292,7 @@ export default function Controls() {
 
       <div className="grow overflow-y-scroll p-3 flex flex-col gap-2">
         {selectedImage ? (
-          visibleSections.map((sectionName: string) => {
+          visibleSections.map((sectionName) => {
             const title = t(`editor.adjustments.sections.${sectionName}`);
 
             return (

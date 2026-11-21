@@ -77,7 +77,6 @@ import {
 } from '../components/ui/AppProperties';
 import {
   AutoAdjustMode,
-  Color,
   COLOR_LABELS,
   getAiDenoiseEnablePatch,
   INITIAL_ADJUSTMENTS,
@@ -463,7 +462,7 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
           icon: Palette,
           submenu: [
             { label: t('contextMenus.editor.noLabel'), onClick: () => handleSetColorLabel(null) },
-            ...COLOR_LABELS.map((label: Color) => ({
+            ...COLOR_LABELS.map((label) => ({
               label: t(`contextMenus.colors.${label.name}`),
               color: label.color,
               onClick: () => handleSetColorLabel(label.name),
@@ -970,7 +969,7 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
           icon: Palette,
           submenu: [
             { label: t('contextMenus.editor.noLabel'), onClick: () => handleSetColorLabel(null, finalSelection) },
-            ...COLOR_LABELS.map((label: Color) => ({
+            ...COLOR_LABELS.map((label) => ({
               label: t(`contextMenus.colors.${label.name}`),
               color: label.color,
               onClick: () => handleSetColorLabel(label.name, finalSelection),

@@ -1307,6 +1307,11 @@
       "noFoldersFound": "No folders found.",
       "openFolderInstruction": "Open a folder to see its structure.",
       "searchPlaceholder": "Search folders...",
+      "sectionHelp": {
+        "albums": "An album is a saved collection of photos in RapidRAW. It can include photos from several folders. Adding a photo to an album leaves the original file in place.",
+        "folders": "Folders are locations on your drive where your photo files live. Add a folder to browse and edit the photos stored there.",
+        "hint": "Hold Ctrl for help"
+      },
       "sections": {
         "albums": "Albums",
         "folders": "Folders",
@@ -1477,7 +1482,14 @@
       "or": "or",
       "version": "Version {{version}}",
       "welcomeBack": "Welcome back!",
-      "welcomeBackDesc": "Open your library or add another folder."
+      "welcomeBackDesc": "Pick up where you left off.",
+      "openLibraryDetail": "Return to your last folder",
+      "addFolderDetail": "Add a location to your library",
+      "openFolderDetail": "Choose where your photos are stored",
+      "cameraActions": "Camera card",
+      "cameraImportDetail": "Copy new files into dated folders",
+      "browseCard": "Browse SD card safely",
+      "browseCardDetail": "View photos on the card in read-only mode"
     },
     "status": {
       "downloading": "Downloading {{status}}...",

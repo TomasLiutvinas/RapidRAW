@@ -208,7 +208,7 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
       const cachedMedium = useProcessStore.getState().mediumThumbnails[path] || cachedThumb;
 
       const cached = globalImageCache.get(path);
-      const isFrontendCached = Boolean(cached && cached.selectedImage?.isReady);
+      const isFrontendCached = cached && cached.selectedImage?.isReady;
       const canKeepWgpuLive =
         useSettingsStore.getState().appSettings?.useWgpuRenderer !== false &&
         wasEditorVisible &&

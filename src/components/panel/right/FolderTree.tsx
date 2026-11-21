@@ -90,7 +90,7 @@ interface VisibleProps {
   total: number;
 }
 
-const ALBUM_ICONS: Record<string, React.ElementType> = {
+const ALBUM_ICONS: Record<string, typeof Folder> = {
   plane: Plane,
   mountain: Mountain,
   sun: Sun,
@@ -323,19 +323,37 @@ function FolderOptionsMenu({
   );
 }
 
-function SectionHeader({ title, isOpen, onToggle }: { title: string; isOpen: boolean; onToggle: () => void }) {
+function SectionHeader({
+  title,
+  isOpen,
+  onToggle,
+  help,
+  helpHint,
+}: {
+  title: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  help?: string;
+  helpHint?: string;
+}) {
   return (
-    <div
+    <button
+      type="button"
+      aria-expanded={isOpen}
+      data-ctrl-tooltip={help}
       className="flex items-center justify-between w-full px-1 py-1.5 cursor-pointer group rounded-md hover:bg-surface/30 transition-colors"
       onClick={onToggle}
     >
-      <Text as="div" variant={TextVariants.small} weight={TextWeights.bold} className="flex items-center min-w-0">
-        <div className="p-0.5 rounded-md transition-colors">
-          {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </div>
+      <Text as="span" variant={TextVariants.small} weight={TextWeights.bold} className="flex items-center min-w-0">
+        <span className="p-0.5">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
         <span className="ml-1 uppercase tracking-wider select-none truncate">{title}</span>
       </Text>
-    </div>
+      {helpHint && (
+        <kbd className="mr-2 rounded border border-text-secondary/25 px-1 text-[10px] text-text-secondary opacity-0 group-hover:opacity-100">
+          {helpHint}
+        </kbd>
+      )}
+    </button>
   );
 }
 
@@ -814,7 +832,7 @@ export default function FolderTree({
   const filteredAlbumTree = useMemo(() => {
     let base = albumTree;
     if (isSearching) {
-      base = base.map((item: any) => filterAlbumTree(item, trimmedQuery)).filter((t: any) => t !== null);
+      base = base.map((item) => filterAlbumTree(item, trimmedQuery)).filter((item) => item !== null);
     }
     return base;
   }, [albumTree, trimmedQuery, isSearching]);
@@ -1007,6 +1025,8 @@ export default function FolderTree({
                 <div>
                   <SectionHeader
                     title={t('library.folders.sections.albums')}
+                    help={t('library.folders.sectionHelp.albums')}
+                    helpHint={t('library.folders.sectionHelp.hint')}
                     isOpen={isAlbumsOpen}
                     onToggle={() => toggleSection('albums')}
                   />
@@ -1083,6 +1103,8 @@ export default function FolderTree({
                 <div>
                   <SectionHeader
                     title={t('library.folders.sections.folders')}
+                    help={t('library.folders.sectionHelp.folders')}
+                    helpHint={t('library.folders.sectionHelp.hint')}
                     isOpen={isCurrentOpen}
                     onToggle={() => toggleSection('current')}
                   />
