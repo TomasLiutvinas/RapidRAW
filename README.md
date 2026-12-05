@@ -19,13 +19,21 @@
 
 # RapidRAW
 
-> Fork maintainers: read [docs/FORK.md](docs/FORK.md) before syncing or replaying upstream changes.
-
 > A beautiful, non-destructive, and GPU-accelerated RAW image editor built with performance in mind.
 
 RapidRAW is a modern, high-performance alternative to Adobe Lightroom®. It delivers a simple, beautiful editing experience in a lightweight package for Windows, macOS, Linux, and Android.
 
 I started developing this project as a personal challenge when I was 18. My goal was to create a high-performance tool for my own photography workflow while deepening my understanding of React, WGSL and Rust.
+
+## How this fork differs from upstream
+
+- **Camera cards and imports.** Browse a card in a temporary, read-only library or copy new RAW, JPEG, and video files into capture-date folders. Camera and ordinary file imports recognize byte-identical copies even after renames. A separate [cleanup tool](scripts/README.md) can quarantine existing duplicates and restore them later.
+- **Library workflow.** Open Library returns to the last browsing location. The fork adds quick photo search and comments, folder marks, and drag-to-reorder filename prefixes for folders.
+- **Editing sets and album order.** Create an editing set from a selection and use `Q` to add or remove photos from the current target. Save a custom photo order within each album while keeping the original filenames.
+- **Album export.** Export every photo in an album or editing set in its saved order, regardless of the current selection or filters. Prefix the filename template with `{sequence}` to carry that order into filename sorting. On desktop, local photo exports from an editing set can also add the exported copies to a regular album.
+- **Cropping and adjustments.** Drag the photo beneath a stationary crop frame, with resize handles available while zoomed. The fork also provides Levels controls and color-wheel palettes.
+
+When merging upstream updates, review this list against the merged app and update it when a fork workflow changes. The [fork maintenance guide](docs/FORK.md) records the merge procedure and verification checklist.
 
 <table width="100%">
   <tr>

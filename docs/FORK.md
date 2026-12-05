@@ -18,6 +18,8 @@ snapshot is preserved as `backup/ui-performance-rotation-v1.5.9` at `e34da599`.
 
 Keep these behaviors when updating from upstream. If upstream changes the surrounding architecture,
 port the behavior to the new architecture instead of restoring an obsolete file wholesale.
+Update the [README summary](../README.md#how-this-fork-differs-from-upstream) and this checklist
+when a fork workflow changes or upstream adopts it.
 
 ### Personal presentation
 
@@ -148,8 +150,17 @@ npm run build:local
 - In `recursive` mode, selecting that parent shows all descendant images.
 - Grid, list, and culling display modes render.
 - Search and quick-search select the expected image.
-- Quick comments preview, save, close, and navigate correctly.
-- Crop, rotation, zoom, levels, and sharpening render and save.
+- Quick comments preview, save, close, and navigate correctly. With **Paste, save & next** enabled,
+  paste text into a comment and verify that it saves and advances to the next visible photo.
+- In crop mode, drag the photo under the stationary frame. Zoom in, resize from a corner handle,
+  cancel one drag, then complete another and verify the saved crop. Check rotation, levels, and
+  sharpening as well.
+- Create an editing set from selected photos, add and remove photos with the target shortcut, and
+  reopen the app to verify that the target and saved album order persist. Verify that rearranging an
+  album leaves the original filenames intact.
+- On desktop, export an editing set to a local folder with a partial selection, an active filter,
+  and a `{sequence}` filename prefix. Verify that all photos export in saved order and that the
+  optional destination album contains the exported files.
 - Export an image larger than the 2048 px GPU tile size and verify that it is a single continuous
   image, without repeated tiles or seams.
 - Ratings, tags, labels, rename, move, delete, virtual copies, and filename ordering work in a normal
@@ -159,6 +170,10 @@ npm run build:local
 - Card mode rejects edits, comments, metadata changes, rename, move, delete, tagging, virtual copies,
   and filename ordering without creating `.rrdata` or XMP files on the card.
 - Card mode can copy/import files to a normal writable destination.
+- With a temporary destination, preview a camera import, copy a sample into its capture-date folder,
+  rename that copy, and verify that rescanning the card reports it as already imported. Try an
+  ordinary file import of the same source into the destination library and verify that it skips the
+  duplicate. Check that the source card and existing destination copy are intact.
 - Returning home and choosing Open Library restores the saved folders and browsing location.
 
 ## 2026-10-04 upstream integration
@@ -317,7 +332,7 @@ machine session. Future upstream updates must retain this copy-only workflow and
 
 An editing set is an ordinary saved album of references to existing photos. In Folders, select a
 range or individual photos, right-click, and choose **Create editing set from selection…**. Naming
-it creates the album with that selection, makes it the target, expands Albums, and opens the album.
+it creates the album with that selection, makes it the target, and opens it under **Editing Sets**.
 Existing albums can be chosen with **Use as editing set** in their context menu. The target is
 remembered in the `targetAlbumId` application setting; it is cleared when the album is deleted.
 
@@ -337,6 +352,12 @@ No source images are moved or copied to form an album, and edits remain attached
 which album is being exported and uses all of its photos, independently of the current selection
 or filters. **Use selected photos instead** returns to ordinary selection export. Focusing the export
 panel must preserve explicit album export; opening an ordinary export action clears that mode.
+
+**Album order** is saved per album and applies to full-album exports. Rearranging an album changes
+the saved sequence and leaves source filenames intact. Use `{sequence}` at the start of the export
+filename template to preserve that sequence when sorting by name. On desktop, when exporting
+photos from an editing set to a local folder, the export panel can also add the resulting files
+to a regular album.
 
 Validation: production frontend/Rust builds and the existing backend suite; TypeScript diagnostics
 match the prior 63-error baseline, with no new ESLint diagnostics. Browser tests with synthetic
