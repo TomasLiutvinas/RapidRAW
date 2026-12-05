@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import clsx from 'clsx';
 import {
@@ -33,7 +34,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'react-toastify';
 import { useShallow } from 'zustand/react/shallow';
 import { invoke } from '@tauri-apps/api/core';
-import { useLibraryStore } from '../../../store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from '../../../store/useLibraryStore';
 import { isJobActive, Job, JobKind, JobStatus, useProcessStore } from '../../../store/useProcessStore';
 import {
   Invokes,
@@ -61,9 +62,25 @@ import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useUIStore } from '../../../store/useUIStore';
 import { ADVANCED_QUERY_REGEX } from '../../../hooks/useSortedLibrary';
 
-function DropdownMenu({ buttonContent, buttonTitle, children, contentClassName = 'w-56', onOpenChange }: any) {
+function DropdownMenu({
+  buttonContent,
+  buttonTitle,
+  children,
+  contentClassName = 'w-56',
+  onOpenChange,
+  fitViewport = false,
+}: {
+  buttonContent: React.ReactNode;
+  buttonTitle: string;
+  children: React.ReactNode;
+  contentClassName?: string;
+  onOpenChange?(open: boolean): void;
+  fitViewport?: boolean;
+}) {
   const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef<any>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>();
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
 
@@ -74,14 +91,55 @@ function DropdownMenu({ buttonContent, buttonTitle, children, contentClassName =
 
   useEffect(() => {
     if (!isOpen) return;
-    const handleClickOutside = (event: any) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (!dropdownRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [isOpen, setOpen]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !fitViewport) return;
+    const place = () => {
+      const anchor = dropdownRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const margin = 12;
+      const width = Math.min(760, window.innerWidth - 2 * margin);
+      const top = Math.min(anchor.bottom + 8, Math.max(margin, window.innerHeight - 190));
+      const left = Math.max(margin, Math.min(anchor.right - width, window.innerWidth - width - margin));
+      setMenuStyle({ top, left, width, maxHeight: window.innerHeight - top - margin });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [fitViewport, isOpen]);
+
+  const menu = (
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          className={`${fitViewport ? 'fixed overflow-y-auto rounded-lg shadow-xl' : 'absolute right-0 mt-2'} ${contentClassName} origin-top-right z-50`}
+          ref={menuRef}
+          style={fitViewport ? menuStyle : undefined}
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.95 }}
+          transition={{ duration: 0.1, ease: 'easeOut' }}
+        >
+          <div className="bg-surface/90 backdrop-blur-md rounded-lg shadow-xl" role="menu" aria-orientation="vertical">
+            {children}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -94,25 +152,7 @@ function DropdownMenu({ buttonContent, buttonTitle, children, contentClassName =
       >
         {buttonContent}
       </Button>
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            className={`absolute right-0 mt-2 ${contentClassName} origin-top-right z-50`}
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.1, ease: 'easeOut' }}
-          >
-            <div
-              className="bg-surface/90 backdrop-blur-md rounded-lg shadow-xl"
-              role="menu"
-              aria-orientation="vertical"
-            >
-              {children}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {fitViewport ? createPortal(menu, document.body) : menu}
     </div>
   );
 }
@@ -534,6 +574,48 @@ interface ViewOptionsDropdownProps {
   sortOptions: Array<{ key: string; label: string; disabled?: boolean }>;
 }
 
+export function FileTypeFilterSwitch() {
+  const { t } = useTranslation();
+  const { rawStatus, setFilterCriteria } = useLibraryStore(
+    useShallow((state) => ({
+      rawStatus: state.filterCriteria.rawStatus || RawStatus.All,
+      setFilterCriteria: state.setFilterCriteria,
+    })),
+  );
+  const options = [
+    { value: RawStatus.All, label: t('library.filters.raw.quickAll'), title: t('library.filters.raw.all') },
+    { value: RawStatus.RawOnly, label: 'RAW', title: t('library.filters.raw.rawOnly') },
+    { value: RawStatus.NonRawOnly, label: 'JPEG+', title: t('library.filters.raw.nonRawOnly') },
+  ];
+
+  return (
+    <div
+      role="group"
+      aria-label={t('library.header.viewOptions.filterByFileType')}
+      className="flex h-12 shrink-0 items-center gap-0.5 rounded-lg bg-surface p-1 border border-border-color/20"
+    >
+      {options.map(({ value, label, title }) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={rawStatus === value}
+          aria-label={title}
+          data-tooltip={title}
+          className={clsx(
+            'h-full rounded-md px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface',
+            rawStatus === value
+              ? 'bg-accent text-button-text'
+              : 'text-text-secondary hover:bg-card-active hover:text-text-primary',
+          )}
+          onClick={() => setFilterCriteria((prev) => ({ ...prev, rawStatus: value }))}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ViewOptionsDropdown({
   libraryViewMode,
   onSelectSize,
@@ -555,8 +637,8 @@ export function ViewOptionsDropdown({
     useShallow((state) => ({
       filterCriteria: state.filterCriteria,
       setFilterCriteria: state.setFilterCriteria,
-      sortCriteria: state.sortCriteria,
-      setSortCriteria: state.setSortCriteria,
+      sortCriteria: getViewSortCriteria(state),
+      setSortCriteria: state.setViewSortCriteria,
     })),
   );
 
@@ -632,7 +714,8 @@ export function ViewOptionsDropdown({
         </>
       }
       buttonTitle={t('library.header.viewOptions.title')}
-      contentClassName="library-view-options-menu w-[760px]"
+      contentClassName="library-view-options-menu"
+      fitViewport
     >
       <div className="library-view-options-content flex">
         <div className="library-view-options-section w-1/2 py-4 px-2 border-r border-border-color space-y-5">
@@ -642,6 +725,7 @@ export function ViewOptionsDropdown({
                 {t('library.header.viewOptions.sortBy')}
               </Text>
               <button
+                disabled={sortCriteria.key === 'album_order'}
                 onClick={() =>
                   setSortCriteria((prev: SortCriteria) => ({
                     ...prev,
@@ -653,7 +737,7 @@ export function ViewOptionsDropdown({
                     ? t('library.header.viewOptions.sortDescending')
                     : t('library.header.viewOptions.sortAscending')
                 }
-                className="absolute top-1/2 right-3 -translate-y-1/2 p-1 bg-transparent border-none text-text-secondary hover:text-text-primary rounded-sm transition-colors"
+                className="absolute top-1/2 right-3 -translate-y-1/2 p-1 bg-transparent border-none text-text-secondary hover:text-text-primary rounded-sm transition-colors disabled:hidden"
               >
                 {sortCriteria.order === SortDirection.Ascending ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
               </button>
@@ -662,9 +746,17 @@ export function ViewOptionsDropdown({
               <Dropdown
                 options={sortOptions.map((opt) => ({ value: opt.key, label: opt.label, disabled: opt.disabled }))}
                 value={sortCriteria.key}
-                onChange={(val) => setSortCriteria((prev: SortCriteria) => ({ ...prev, key: val }))}
+                onChange={(val) =>
+                  setSortCriteria((prev) => ({
+                    key: val,
+                    order: val === 'album_order' ? SortDirection.Ascending : prev.order,
+                  }))
+                }
                 triggerClassName="bg-bg-primary w-full"
               />
+              {sortCriteria.key === 'album_order' && (
+                <p className="mt-2 text-xs text-text-secondary">{t('albumOrder.sortHelp')}</p>
+              )}
             </div>
           </div>
 

@@ -4162,6 +4162,16 @@ const ImageCanvas = memo(
                   className="absolute inset-0 transition-opacity duration-200"
                   style={{ opacity: isCropViewVisible ? 1 : 0, pointerEvents: 'none' }}
                 >
+                  {isCropping && !isStraightenActive && !isGuidedPerspectiveActive && (
+                    <div
+                      className="rapidraw-crop-rotation-background absolute inset-0"
+                      style={{ pointerEvents: isCropViewVisible ? 'auto' : 'none' }}
+                      onPointerDown={handleOutsideCropRotationPointerDown}
+                      onPointerMove={handleOutsideCropRotationPointerMove}
+                      onPointerUp={finishOutsideCropRotationDrag}
+                      onPointerCancel={finishOutsideCropRotationDrag}
+                    />
+                  )}
                   <div
                     ref={cropWrapperRef}
                     className="absolute"

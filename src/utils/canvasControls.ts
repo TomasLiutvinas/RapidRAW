@@ -1,6 +1,7 @@
 import { AppSettings } from '../components/ui/AppProperties';
 
-const WHEEL_ZOOM_SENSITIVITY = 0.002;
+const WHEEL_ZOOM_SENSITIVITY = 0.0003;
+const MAX_WHEEL_ZOOM_EXPONENT = 0.04;
 const TRACKPAD_ZOOM_BOOST = 5;
 const MIN_CLICK_ZOOM = 1.05;
 const CLICK_SLOP_PX = 5;
@@ -16,9 +17,11 @@ export const interpretWheel = (
   const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
   if (event.ctrlKey || (!isTrackpad && !event.shiftKey && !event.altKey)) {
     const inputBoost = isTrackpad ? TRACKPAD_ZOOM_BOOST : 1;
+    const deltaUnit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
+    const exponent = -delta * deltaUnit * WHEEL_ZOOM_SENSITIVITY * (zoomSpeedMultiplier ?? 1) * inputBoost;
     return {
       kind: 'zoom',
-      factor: Math.exp(-delta * WHEEL_ZOOM_SENSITIVITY * (zoomSpeedMultiplier ?? 1) * inputBoost),
+      factor: Math.exp(Math.max(-MAX_WHEEL_ZOOM_EXPONENT, Math.min(MAX_WHEEL_ZOOM_EXPONENT, exponent))),
     };
   }
   if (isTrackpad) {

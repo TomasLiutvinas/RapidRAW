@@ -125,6 +125,76 @@ export function isCropWithinBounds(crop: Crop, imageW: number, imageH: number, r
   return true;
 }
 
+// Closest feasible position for a fixed-size crop: with rotation the valid
+// (x, y) placements form a convex polygon (each rotated corner inside the
+// image is a linear constraint). Projecting the drag target onto it makes the
+// crop slide along an angled edge instead of getting stuck when a pure
+// horizontal/vertical move would exit the photo.
+export function clampCropPosition(from: Crop, to: Crop, imageW: number, imageH: number, rotation: number): Crop {
+  if (isCropWithinBounds(to, imageW, imageH, rotation)) return to;
+  const cx = imageW / 2;
+  const cy = imageH / 2;
+  const rad = (-rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const w = to.width;
+  const h = to.height;
+
+  // Half-planes n.x * x + n.y * y <= c with unit normals.
+  const planes: Array<{ nx: number; ny: number; c: number }> = [];
+  for (const [ox, oy] of [
+    [0, 0],
+    [w, 0],
+    [0, h],
+    [w, h],
+  ]) {
+    const kx = cos * (ox - cx) - sin * (oy - cy) + cx;
+    const ky = sin * (ox - cx) + cos * (oy - cy) + cy;
+    planes.push({ nx: cos, ny: -sin, c: imageW + 1 - kx });
+    planes.push({ nx: -cos, ny: sin, c: 1 + kx });
+    planes.push({ nx: sin, ny: cos, c: imageH + 1 - ky });
+    planes.push({ nx: -sin, ny: -cos, c: 1 + ky });
+  }
+
+  const feasible = (x: number, y: number, eps = 1e-9) => {
+    for (const p of planes) {
+      if (p.nx * x + p.ny * y > p.c + eps) return false;
+    }
+    return true;
+  };
+
+  const tx = to.x;
+  const ty = to.y;
+  let best: { x: number; y: number } | null = null;
+  let bestDist = Infinity;
+  const consider = (x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !feasible(x, y)) return;
+    const d = (x - tx) * (x - tx) + (y - ty) * (y - ty);
+    if (d < bestDist) {
+      bestDist = d;
+      best = { x, y };
+    }
+  };
+
+  // Closest point on each constraint line, then every polygon vertex.
+  for (const p of planes) {
+    const over = p.nx * tx + p.ny * ty - p.c;
+    consider(tx - over * p.nx, ty - over * p.ny);
+  }
+  for (let i = 0; i < planes.length; i++) {
+    for (let j = i + 1; j < planes.length; j++) {
+      const a = planes[i];
+      const b = planes[j];
+      const det = a.nx * b.ny - b.nx * a.ny;
+      if (Math.abs(det) < 1e-12) continue;
+      consider((a.c * b.ny - b.c * a.ny) / det, (a.nx * b.c - b.nx * a.c) / det);
+    }
+  }
+
+  if (!best) return from;
+  return { ...to, x: (best as { x: number; y: number }).x, y: (best as { x: number; y: number }).y };
+}
+
 export function calculateAreaPreservingCrop(
   imageWidth: number,
   imageHeight: number,
@@ -268,38 +338,13 @@ export function moveCropInsideBounds(
     return { ...crop, x: Math.round(fullTarget.x), y: Math.round(fullTarget.y) };
   }
 
-  let bestX = crop.x;
-  let loX = 0,
-    hiX = 1;
-  for (let i = 0; i < 12; i++) {
-    const mid = (loX + hiX) / 2;
-    const testCrop = { ...crop, x: crop.x + deltaX * mid };
-    if (isCropWithinBounds(testCrop, imageW, imageH, rotation)) {
-      bestX = testCrop.x;
-      loX = mid;
-    } else {
-      hiX = mid;
-    }
-  }
-
-  let bestY = crop.y;
-  let loY = 0,
-    hiY = 1;
-  for (let i = 0; i < 12; i++) {
-    const mid = (loY + hiY) / 2;
-    const testCrop = { ...crop, x: bestX, y: crop.y + deltaY * mid };
-    if (isCropWithinBounds(testCrop, imageW, imageH, rotation)) {
-      bestY = testCrop.y;
-      loY = mid;
-    } else {
-      hiY = mid;
-    }
-  }
-
+  // Project onto the feasible region so pans slide along angled rotation
+  // edges instead of sticking when one axis alone is blocked.
+  const clamped = clampCropPosition(crop, fullTarget, imageW, imageH, rotation);
   return {
     ...crop,
-    x: Math.round(bestX),
-    y: Math.round(bestY),
+    x: Math.round(clamped.x),
+    y: Math.round(clamped.y),
   };
 }
 

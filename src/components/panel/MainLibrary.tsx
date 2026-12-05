@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { open } from '@tauri-apps/plugin-shell';
 import {
@@ -32,6 +32,7 @@ import {
   ThumbnailSize,
   ThumbnailAspectRatio,
   RawStatus,
+  SortDirection,
   EditedStatus,
   FlagStatus,
   LibraryDisplayMode,
@@ -40,14 +41,18 @@ import { GroupBadgeInfo, GroupId } from '../../utils/imageGrouping';
 import { ImportState, Status } from '../ui/ExportImportProperties';
 import Text from '../ui/Text';
 import { TextColors, TextVariants, TextWeights } from '../../types/typography';
-import { useLibraryStore } from '../../store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from '../../store/useLibraryStore';
 import { Job, useProcessStore } from '../../store/useProcessStore';
 import { useUIStore } from '../../store/useUIStore';
 import SettingsPanel from './SettingsPanel';
 
 import LibraryGrid from './library/LibraryGrid';
+import { pickAlbumFiles } from '../../hooks/useLibraryActions';
+import { findAlbum } from '../../utils/albums';
+import { getOrderFolder } from '../../utils/filenameOrder';
+import ArrangeAlbumModal from '../modals/ArrangeAlbumModal';
 import EditingSetBar from './library/EditingSetBar';
-import { JobsMenu, SearchInput, ViewOptionsDropdown } from './library/LibraryHeader';
+import { FileTypeFilterSwitch, JobsMenu, SearchInput, ViewOptionsDropdown } from './library/LibraryHeader';
 
 export interface ColumnWidths {
   thumbnail: number;
@@ -89,6 +94,7 @@ interface MainLibraryProps {
   onSelectAlbum(id: string, name: string, paths: string[]): void;
   onImportClick(): void;
   onLibraryRefresh(): void;
+  onSavePhotoOrder(paths: string[]): Promise<void>;
   onOpenFolder(): void;
   onBrowseCard(): void;
   onSettingsChange(settings: AppSettings): Promise<void>;
@@ -201,8 +207,102 @@ export default function MainLibrary(props: MainLibraryProps) {
     }
   };
 
+  const activeAlbum = useLibraryStore((state) => findAlbum(state.albumTree, state.activeAlbumId));
+  const hasLocalAlbum = !!activeAlbum;
+  const [arrangingAlbumId, setArrangingAlbumId] = useState<string | null>(null);
+  const addAlbumPhotos = async (mode: 'files' | 'folder') => {
+    if (!activeAlbum) return;
+    if (
+      (await pickAlbumFiles(mode, { albumId: activeAlbum.id })) &&
+      useLibraryStore.getState().activeAlbumId === activeAlbum.id
+    ) {
+      await props.onLibraryRefresh();
+    }
+  };
   const searchCriteria = useLibraryStore((state) => state.searchCriteria);
+  const activeView = useUIStore((state) => state.activeView);
   const setLibrary = useLibraryStore((state) => state.setLibrary);
+  const sortCriteria = useLibraryStore(getViewSortCriteria);
+  const activeAlbumId = useLibraryStore((state) => state.activeAlbumId);
+  const orderDraft = useLibraryStore((state) => state.photoOrderDraft);
+  const savingOrder = useLibraryStore((state) => state.photoOrderPending);
+  const placeAlbumPhoto = useLibraryStore((state) => state.placeAlbumPhoto);
+  const undoAlbumPhotoPlacement = useLibraryStore((state) => state.undoAlbumPhotoPlacement);
+  const sequence = orderDraft?.kind === 'sequence' ? orderDraft : null;
+  const sourceOrder = useMemo(() => props.imageList.map((image) => image.path), [props.imageList]);
+  const orderFolder = sourceOrder.length ? getOrderFolder(sourceOrder[0]) : '';
+  const canPreviewOrder =
+    activeView === 'library' &&
+    !props.isLoading &&
+    libraryDisplayMode !== LibraryDisplayMode.Cull &&
+    sourceOrder.length > 1;
+  const canReorderAlbum = canPreviewOrder && sortCriteria.key === 'album_order';
+  const canSequenceAlbum =
+    !!activeAlbum && activeAlbum.images.length > 1 && libraryDisplayMode !== LibraryDisplayMode.Cull;
+  const canReorderFiles =
+    canPreviewOrder &&
+    sortCriteria.key === 'name' &&
+    (!activeAlbumId || hasLocalAlbum) &&
+    !props.cardBrowseRoot &&
+    !!orderFolder &&
+    props.imageList.every(
+      (image) =>
+        !image.is_cloud_placeholder &&
+        !image.is_virtual_copy &&
+        !image.path.includes('?vc=') &&
+        getOrderFolder(image.path) === orderFolder,
+    );
+  const previewOrder =
+    orderDraft &&
+    (orderDraft.kind === 'sequence'
+      ? canSequenceAlbum
+      : orderDraft.kind === 'album'
+        ? canReorderAlbum
+        : canReorderFiles)
+      ? orderDraft.paths
+      : null;
+  const sequencePositions = useMemo(
+    () =>
+      sequence
+        ? new Map(sequence.paths.slice(0, sequence.placedCount).map((path, index) => [path, index + 1]))
+        : undefined,
+    [sequence],
+  );
+  const canPlacePhoto =
+    !!sequence &&
+    !!props.activePath &&
+    props.imageList.some((image) => image.path === props.activePath) &&
+    !sequencePositions?.has(props.activePath);
+  const displayingImages = useMemo(() => {
+    if (!previewOrder) return props.imageList;
+    if (sequencePositions) {
+      const placed = props.imageList.filter((image) => sequencePositions.has(image.path));
+      placed.sort((a, b) => sequencePositions.get(a.path)! - sequencePositions.get(b.path)!);
+      return [...placed, ...props.imageList.filter((image) => !sequencePositions.has(image.path))];
+    }
+    const images = new Map(props.imageList.map((image) => [image.path, image]));
+    const reordered = previewOrder.flatMap((path) => {
+      const image = images.get(path);
+      return image ? [image] : [];
+    });
+    return reordered.length === images.size && previewOrder.length === images.size ? reordered : props.imageList;
+  }, [previewOrder, props.imageList, sequencePositions]);
+
+  useEffect(() => {
+    if (!orderDraft || savingOrder) return;
+    if (orderDraft.kind === 'sequence') {
+      if (!canSequenceAlbum) setLibrary({ photoOrderDraft: null });
+      return;
+    }
+    const original = orderDraft.originalPaths;
+    if (
+      !previewOrder ||
+      original.length !== sourceOrder.length ||
+      original.some((path, i) => path !== sourceOrder[i])
+    ) {
+      setLibrary({ photoOrderDraft: null });
+    }
+  }, [canSequenceAlbum, orderDraft, previewOrder, savingOrder, setLibrary, sourceOrder]);
 
   const translatedRatingFilterOptions = useMemo(
     () => [
@@ -265,6 +365,7 @@ export default function MainLibrary(props: MainLibraryProps) {
 
   const translatedSortOptions = useMemo(
     () => [
+      ...(hasLocalAlbum ? [{ key: 'album_order', label: t('albumOrder.sort') }] : []),
       { key: 'name', label: t('library.sort.fileName') },
       { key: 'date', label: t('library.sort.dateModified') },
       { key: 'rating', label: t('library.sort.rating') },
@@ -275,7 +376,7 @@ export default function MainLibrary(props: MainLibraryProps) {
       { key: 'aperture', label: t('library.sort.aperture') },
       { key: 'edited', label: t('library.sort.editedStatus') },
     ],
-    [t],
+    [t, hasLocalAlbum],
   );
 
   const hasThumbnailWork = useProcessStore((state) => (state.thumbnailProgress?.total ?? 0) > 0);
@@ -454,7 +555,9 @@ export default function MainLibrary(props: MainLibraryProps) {
                             </span>
                             {!props.isAndroid && (
                               <span className="block text-xs font-normal opacity-80">
-                                {hasLastPath ? t('library.splash.addFolderDetail') : t('library.splash.openFolderDetail')}
+                                {hasLastPath
+                                  ? t('library.splash.addFolderDetail')
+                                  : t('library.splash.openFolderDetail')}
                               </span>
                             )}
                           </span>
@@ -627,7 +730,9 @@ export default function MainLibrary(props: MainLibraryProps) {
                 <div className="flex items-center gap-2">
                   {props.currentFolderPath ? (
                     <Text className="truncate" data-tooltip={props.currentFolderPath}>
-                      {props.currentFolderPath}
+                      {activeAlbum?.editingSet
+                        ? t('editingSets.viewTitle', { name: activeAlbum.name })
+                        : props.currentFolderPath}
                     </Text>
                   ) : (
                     <p className="text-sm invisible select-none pointer-events-none h-5 overflow-hidden"></p>
@@ -656,7 +761,8 @@ export default function MainLibrary(props: MainLibraryProps) {
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-4 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <FileTypeFilterSwitch />
               <DisplayModeSwitch displayMode={libraryDisplayMode} setDisplayMode={setLibraryDisplayMode} t={t} />
 
               <div className="flex items-center bg-surface p-1 rounded-lg gap-1 border border-border-color/20">
@@ -718,6 +824,117 @@ export default function MainLibrary(props: MainLibraryProps) {
           </>
         )}
       </header>
+      {activeAlbum && (!activeAlbum.editingSet || activeAlbum.images.length > 1) && (
+        <div className="flex flex-wrap gap-2 px-3 pb-2">
+          {!activeAlbum.editingSet && (
+            <>
+              <Button onClick={() => void addAlbumPhotos('files')}>{t('contextMenus.albums.addFiles')}</Button>
+              <Button onClick={() => void addAlbumPhotos('folder')}>{t('contextMenus.albums.addFromFolder')}</Button>
+            </>
+          )}
+          {activeAlbum.images.length > 1 && (
+            <Button
+              className="bg-surface"
+              disabled={!!orderDraft || savingOrder}
+              onClick={() => setArrangingAlbumId(activeAlbum.id)}
+            >
+              {t('albumOrder.arrange')}
+            </Button>
+          )}
+          {canSequenceAlbum && !orderDraft && !savingOrder && (
+            <Button
+              className="bg-surface"
+              onClick={() => {
+                const paths = [...new Set(activeAlbum.images)];
+                setLibrary({ photoOrderDraft: { kind: 'sequence', originalPaths: paths, paths, placedCount: 0 } });
+              }}
+            >
+              {t('albumOrder.sequence')}
+            </Button>
+          )}
+        </div>
+      )}
+      {activeAlbum && activeAlbum.id === arrangingAlbumId && (
+        <ArrangeAlbumModal
+          key={activeAlbum.id}
+          album={activeAlbum}
+          filenameOrderDirection={
+            sortCriteria.key === 'name' && sortCriteria.order === SortDirection.Descending
+              ? SortDirection.Descending
+              : SortDirection.Ascending
+          }
+          onClose={() => setArrangingAlbumId(null)}
+          requestThumbnails={props.onRequestThumbnails}
+        />
+      )}
+      {(canReorderFiles || previewOrder || savingOrder) && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+          {previewOrder || savingOrder ? (
+            <>
+              {sequence ? (
+                <>
+                  <div className="mr-auto text-sm text-text-secondary">
+                    <p>{t('albumOrder.sequenceHint')}</p>
+                    <p role="status">
+                      {t('albumOrder.sequenceProgress', { placed: sequence.placedCount, total: sequence.paths.length })}
+                    </p>
+                  </div>
+                  <Button className="bg-surface" disabled={savingOrder || !canPlacePhoto} onClick={placeAlbumPhoto}>
+                    {t('albumOrder.placeNext', { position: sequence.placedCount + 1 })}
+                  </Button>
+                  <Button
+                    className="bg-surface"
+                    disabled={savingOrder || !sequence.placedCount}
+                    onClick={undoAlbumPhotoPlacement}
+                  >
+                    {t('albumOrder.undoPlacement')}
+                  </Button>
+                </>
+              ) : (
+                <p className="mr-auto text-sm text-text-secondary">
+                  {t(orderDraft?.kind === 'album' ? 'albumOrder.inlineHint' : 'filenameOrder.hint')}
+                </p>
+              )}
+              <Button
+                className="bg-surface"
+                disabled={savingOrder}
+                onClick={() => setLibrary({ photoOrderDraft: null })}
+              >
+                {t('filenameOrder.cancel')}
+              </Button>
+              <Button
+                disabled={
+                  savingOrder ||
+                  !previewOrder ||
+                  (sequence
+                    ? sequence.placedCount === 0
+                    : previewOrder.every((path, index) => path === sourceOrder[index]))
+                }
+                onClick={() => {
+                  if (previewOrder) {
+                    void props.onSavePhotoOrder(
+                      orderDraft?.kind === 'filename' && sortCriteria.order === SortDirection.Descending
+                        ? [...previewOrder].reverse()
+                        : previewOrder,
+                    );
+                  }
+                }}
+              >
+                {t(savingOrder ? 'filenameOrder.saving' : 'filenameOrder.save')}
+              </Button>
+            </>
+          ) : (
+            <Button
+              className="bg-surface"
+              onClick={() =>
+                setLibrary({ photoOrderDraft: { kind: 'filename', originalPaths: sourceOrder, paths: sourceOrder } })
+              }
+            >
+              {t('filenameOrder.reorder')}
+            </Button>
+          )}
+        </div>
+      )}
       <EditingSetBar onOpen={props.onSelectAlbum} />
 
       {props.imageList.length > 0 ? (
@@ -726,7 +943,10 @@ export default function MainLibrary(props: MainLibraryProps) {
         ) : (
           <LibraryGrid
             {...props}
+            imageList={displayingImages}
+            libraryViewMode={sequence || sortCriteria.key === 'album_order' ? LibraryViewMode.Flat : props.libraryViewMode}
             libraryDisplayMode={libraryDisplayMode}
+            sequencePositions={sequencePositions}
             selectionModeActive={selectionModeActive}
             thumbnailSizeOptions={translatedThumbnailSizeOptions}
           />
@@ -752,6 +972,13 @@ export default function MainLibrary(props: MainLibraryProps) {
                   : t('library.status.processing')}
           </Text>
           <Text className="mt-2">{t('library.status.moment')}</Text>
+        </div>
+      ) : !props.hasUnfilteredImages && activeAlbum ? (
+        <div className="flex-1 flex flex-col items-center justify-center px-4 text-center">
+          <Text variant={TextVariants.heading} color={TextColors.secondary}>
+            {t(activeAlbum.editingSet ? 'editingSets.emptySet' : 'contextMenus.albums.empty')}
+          </Text>
+          {activeAlbum.editingSet && <Text className="mt-2">{t('editingSets.emptySetHelp')}</Text>}
         </div>
       ) : !props.hasUnfilteredImages && props.libraryViewMode === LibraryViewMode.Flat && props.currentFolderPath ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center">

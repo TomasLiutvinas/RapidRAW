@@ -3,7 +3,7 @@ import { toast } from 'react-toastify';
 import { ImageFile, ImageFlag, Panel, ExifOverlay, LibraryViewMode } from '../components/ui/AppProperties';
 import { KEYBIND_DEFINITIONS, getEffectiveCombo, normalizeCombo } from '../utils/keyboardUtils';
 import { useEditorStore } from '../store/useEditorStore';
-import { useLibraryStore } from '../store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { getReopenedPanelWidth, useUIStore } from '../store/useUIStore';
 import { useProcessStore } from '../store/useProcessStore';
@@ -789,9 +789,14 @@ export const useKeyboardShortcuts = ({
             return;
           }
           const recursive = s.settings.appSettings?.libraryViewMode === LibraryViewMode.Recursive;
-          const navigationList = recursive
-            ? sortedListRef.current.filter((img) => getParentFolder(img.path) === getParentFolder(activePath))
-            : sortedListRef.current;
+          const usesGridOrder =
+            s.library.photoOrderDraft?.kind === 'sequence' || getViewSortCriteria(s.library).key === 'album_order';
+          const navigationList =
+            usesGridOrder && gridRows.length
+              ? gridRows.flat()
+              : recursive
+                ? sortedListRef.current.filter((img) => getParentFolder(img.path) === getParentFolder(activePath))
+                : sortedListRef.current;
           const currentIndex = navigationList.findIndex((img) => img.path === activePath);
           if (currentIndex === -1) return;
           let nextIndex = isNext ? currentIndex + 1 : currentIndex - 1;
@@ -848,6 +853,21 @@ export const useKeyboardShortcuts = ({
         target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLInputElement && !NON_TEXT_INPUT_TYPES.has(target.type));
       if (isInputTarget) return;
+
+      if (
+        state.ui.activeView === 'library' &&
+        state.library.photoOrderDraft?.kind === 'sequence' &&
+        (event.code === 'Enter' || event.code === 'NumpadEnter') &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        if (target instanceof HTMLButtonElement) return;
+        event.preventDefault();
+        if (!event.repeat) state.library.placeAlbumPhoto();
+        return;
+      }
 
       for (const builtin of builtinShortcuts) {
         if (builtin.match(event, state)) {

@@ -586,6 +586,21 @@ fn copy_one(file: &PlannedFile, source_root: &Path, destination: &Path) -> Resul
         .map_err(|e| format!("Could not save {}: {}", target.display(), e.error))?;
     Ok(true)
 }
+
+fn copy_checked(
+    file: &PlannedFile,
+    source: &Path,
+    destination: &Path,
+    index: &mut crate::import_dedup::ContentIndex,
+) -> Result<bool, String> {
+    check_cancelled()?;
+    if index.find(&file.source)?.is_some() {
+        return Ok(false);
+    }
+    let copied = copy_one(file, source, destination)?;
+    index.add(&file.destination)?;
+    Ok(copied)
+}
 #[tauri::command]
 pub async fn camera_import_run(
     plan_id: String,
@@ -608,6 +623,10 @@ pub async fn camera_import_run(
     check_destination(&source, &destination)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _busy = busy;
+        let _import_guard = crate::import_dedup::IMPORT_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut content_index = crate::import_dedup::ContentIndex::new(&destination)?;
         let mut result = ImportResult {
             already_imported: plan.already_imported,
             conflicts: plan.conflicts,
@@ -634,7 +653,7 @@ pub async fn camera_import_run(
                     .push("Camera card was unmounted or replaced. Scan it again.".into());
                 break;
             }
-            match copy_one(file, &source, &destination) {
+            match copy_checked(file, &source, &destination, &mut content_index) {
                 Ok(true) => result.imported += 1,
                 Ok(false) => result.already_imported += 1,
                 Err(error) => {
@@ -741,6 +760,23 @@ mod tests {
             b"keep this existing photo"
         );
     }
+    #[test]
+    fn detects_renamed_copy_added_after_the_preview() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let _busy = begin().unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let card = fixture.path().join("card");
+        let library = fixture.path().join("library");
+        media(&card, "DCIM/IMG_1522.CR3", b"original photo");
+        let plan = scan(options(&card, &library));
+        assert_eq!(plan.new_count, 1);
+        media(&library, "other-date/20260107_0166.CR3", b"original photo");
+        let mut index = crate::import_dedup::ContentIndex::new(&library).unwrap();
+        assert!(!copy_checked(&plan.files[0], &card, &library, &mut index).unwrap());
+        assert!(!plan.files[0].destination.exists());
+        assert!(plan.files[0].source.exists());
+    }
+
     #[test]
     fn handles_repeated_card_filenames_and_identical_files_in_one_batch() {
         let _lock = TEST_LOCK.lock().unwrap();

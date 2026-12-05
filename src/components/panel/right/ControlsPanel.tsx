@@ -290,7 +290,7 @@ export default function Controls() {
         )}
       </AnimatePresence>
 
-      <div className="grow overflow-y-scroll p-3 flex flex-col gap-2">
+      <div className="grow overflow-y-scroll p-3 pr-6 flex flex-col gap-2">
         {selectedImage ? (
           visibleSections.map((sectionName) => {
             const title = t(`editor.adjustments.sections.${sectionName}`);

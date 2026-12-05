@@ -61,6 +61,10 @@ export default function CropSelection(props: CropSelectionProps) {
     height: number;
     centered: boolean;
   } | null>(null);
+  // ReactCrop proposes resizes absolute from gesture start, so overshooting a
+  // tight rotated bound creates a dead zone when reversing. Remap to
+  // incremental deltas on the last accepted draft instead.
+  const lastProposed = useRef<PercentCrop | null>(null);
 
   useLayoutEffect(() => {
     if (props.active) props.onOffsetChange?.({ x: 0, y: 0 });
@@ -96,7 +100,20 @@ export default function CropSelection(props: CropSelectionProps) {
 
   const change = (pixels: Crop, percent: PercentCrop) => {
     const drag = gesture.current;
-    const accepted = props.onChange(pixels, percent, {
+    let target = percent;
+    if (drag?.kind === 'resize' && lastProposed.current) {
+      const prev = lastProposed.current;
+      lastProposed.current = { ...percent };
+      const base = draftRef.current;
+      target = {
+        unit: '%',
+        x: base.x + (percent.x - prev.x),
+        y: base.y + (percent.y - prev.y),
+        width: base.width + (percent.width - prev.width),
+        height: base.height + (percent.height - prev.height),
+      };
+    }
+    const accepted = props.onChange(pixels, target, {
       previewOnly: true,
       centered: drag?.kind === 'resize' && drag.centered,
       startCrop: drag?.kind === 'resize' ? drag.crop : undefined,
@@ -122,6 +139,7 @@ export default function CropSelection(props: CropSelectionProps) {
   const complete = () => {
     if (!cancelled.current) props.onComplete(draftRef.current, draftRef.current);
     gesture.current = null;
+    lastProposed.current = null;
     cancelled.current = false;
   };
 
@@ -142,6 +160,7 @@ export default function CropSelection(props: CropSelectionProps) {
       centered: event.altKey || event.ctrlKey || event.metaKey,
     };
     cancelled.current = false;
+    if (handle) lastProposed.current = { ...draftRef.current };
     if (!handle) {
       event.preventDefault();
       event.stopPropagation();
@@ -154,10 +173,20 @@ export default function CropSelection(props: CropSelectionProps) {
     if (drag?.kind !== 'pan') return;
     event.preventDefault();
     event.stopPropagation();
+    // Incremental deltas from the last accepted position: with a rotated
+    // crop the feasible region is tight, and an absolute target from gesture
+    // start keeps proposing out-of-bounds crops after overshooting an edge,
+    // so reversing direction looks "stuck" until the pointer travels all the
+    // way back. Advancing the anchor every move discards the overshoot.
+    const dx = ((event.clientX - drag.x) / drag.width) * 100;
+    const dy = ((event.clientY - drag.y) / drag.height) * 100;
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    const base = draftRef.current;
     const proposed: PercentCrop = {
-      ...drag.crop,
-      x: drag.crop.x - ((event.clientX - drag.x) / drag.width) * 100,
-      y: drag.crop.y - ((event.clientY - drag.y) / drag.height) * 100,
+      ...base,
+      x: base.x - dx,
+      y: base.y - dy,
     };
     const accepted = change(proposed, proposed);
     if (accepted) {

@@ -8,6 +8,7 @@ import { motion } from 'framer-motion';
 import clsx from 'clsx';
 import Slider, { SliderChangeEvent } from '../ui/Slider';
 import Switch from '../ui/Switch';
+import VisibilityToggle from '../ui/VisibilityToggle';
 import {
   Adjustments,
   Effect,
@@ -188,13 +189,44 @@ interface SpatialEffectProps {
 }
 
 export const SpatialEffect = ({ children, enabled, label, onToggle }: SpatialEffectProps) => {
+  const [previewOff, setPreviewOff] = useState(false);
+  const imagePath = useEditorStore((state) => state.selectedImage?.path);
+  const expanded = enabled || previewOff;
+
+  useEffect(() => {
+    setPreviewOff(false);
+  }, [imagePath]);
+
+  useEffect(() => {
+    if (enabled) setPreviewOff(false);
+  }, [enabled]);
+
   return (
     <div>
-      <Switch label={label} checked={enabled} onChange={onToggle} />
+      <div className="flex items-center gap-2">
+        <Switch
+          className="grow"
+          label={label}
+          checked={expanded}
+          onChange={(value) => {
+            setPreviewOff(false);
+            onToggle(value);
+          }}
+        />
+        {expanded && (
+          <VisibilityToggle
+            isVisible={enabled}
+            onToggle={() => {
+              setPreviewOff(enabled);
+              onToggle(!enabled);
+            }}
+          />
+        )}
+      </div>
 
       <div
         className={`grid transition-all duration-300 ease-in-out ${
-          enabled ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+          expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
         }`}
       >
         <div className="overflow-hidden">
@@ -598,7 +630,7 @@ function EffectsPanel({
                   <MapGenerationStatus label={t('editor.ai.generatingDepthMap')} />
                 ) : (
                   <>
-                    {adjustments.motionBlurDepthEnabled && (
+                    {motionBlurDepthMap && (
                       <DepthScope
                         mapKey="motionBlurDepthMap"
                         scene={{
@@ -686,7 +718,7 @@ function EffectsPanel({
                         }
                       />
 
-                      {adjustments.lensBlurEnabled && (
+                      {adjustments.lensBlurDepthMap && (
                         <DepthScope
                           mapKey="lensBlurDepthMap"
                           scene={{
@@ -1033,7 +1065,7 @@ function EffectsPanel({
                         fillOrigin="min"
                       />
 
-                      {adjustments.fogEnabled && (
+                      {adjustments.fogDepthMap && (
                         <DepthScope
                           mapKey="fogDepthMap"
                           scene={{

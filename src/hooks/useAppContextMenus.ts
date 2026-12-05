@@ -75,12 +75,7 @@ import {
   AlbumGroup,
   EditInApp,
 } from '../components/ui/AppProperties';
-import {
-  AutoAdjustMode,
-  COLOR_LABELS,
-  getAiDenoiseEnablePatch,
-  INITIAL_ADJUSTMENTS,
-} from '../utils/adjustments';
+import { AutoAdjustMode, COLOR_LABELS, getAiDenoiseEnablePatch, INITIAL_ADJUSTMENTS } from '../utils/adjustments';
 import TaggingSubMenu from '../context/TaggingSubMenu';
 import {
   buildAutoAdjustModeOptions,
@@ -88,7 +83,8 @@ import {
   reloadAdjustmentsForPaths,
   useEditorActions,
 } from './useEditorActions';
-import { setTargetAlbum, useLibraryActions } from './useLibraryActions';
+import { getShortcutLabel } from '../utils/keyboardUtils';
+import { moveAlbumItem, pickAlbumFiles, setTargetAlbum, useLibraryActions } from './useLibraryActions';
 import { transferFiles } from './useFileOperations';
 import { globalImageCache } from '../utils/ImageLRUCache';
 import { isSameOrSubPath, removeFolderMarksUnderPath, resolveFolderMark, setFolderMark } from '../utils/folderMarks';
@@ -144,6 +140,7 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
     handleCopyAdjustments,
     handlePasteAdjustments,
     handleZoomChange,
+    setAdjustments,
   } = useEditorActions();
   const {
     handleRate,
@@ -505,6 +502,24 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
           ],
         },
       ];
+      if (useUIStore.getState().activePanel === Panel.Crop) {
+        options.unshift(
+          {
+            label: t('editor.crop.resetCrop'),
+            icon: RotateCcw,
+            onClick: () => {
+              setAdjustments((prev) => ({
+                ...prev,
+                crop: INITIAL_ADJUSTMENTS.crop,
+                rotation: INITIAL_ADJUSTMENTS.rotation ?? 0,
+                aspectRatio: INITIAL_ADJUSTMENTS.aspectRatio,
+              }));
+              setEditor({ liveRotation: null, isSliderDragging: false });
+            },
+          },
+          { type: OPTION_SEPARATOR },
+        );
+      }
       showContextMenu(event.clientX, event.clientY, options);
     },
     [
@@ -513,6 +528,7 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
       handlePasteAdjustments,
       handleAutoAdjustments,
       handleZoomChange,
+      setAdjustments,
       handleRate,
       buildFlagMenu,
       handleSetColorLabel,
@@ -1101,10 +1117,10 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
       const folderMarks = appSettings?.folderMarks || {};
       const currentFolderMark = folderMarks[targetPath] || null;
 
-      const handleFolderMarkChange = (mark: FolderMark | null) => {
+      const handleFolderMarkChange = async (mark: FolderMark | null) => {
         if (!appSettings) return;
         const nextFolderMarks = setFolderMark(appSettings.folderMarks, targetPath, mark);
-        handleSettingsChange({ ...appSettings, folderMarks: nextFolderMarks });
+        await handleSettingsChange({ ...appSettings, folderMarks: nextFolderMarks });
 
         if (currentFolderPath && isSameOrSubPath(currentFolderPath, targetPath)) {
           const effectiveMark = resolveFolderMark(currentFolderPath, nextFolderMarks);
@@ -1115,6 +1131,7 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
             editedStatus: EditedStatus.All,
           });
         }
+        await props.refreshAllFolderTrees();
       };
 
       const pinOption = isCurrentlyPinned
@@ -1353,7 +1370,7 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
   );
 
   const handleAlbumTreeContextMenu = useCallback(
-    (event: any, item: AlbumItem | null) => {
+    (event: any, item: AlbumItem | null, section = 'albums') => {
       event.preventDefault();
       event.stopPropagation();
 
@@ -1378,54 +1395,7 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
       const currentParentId = item ? findParentId(albumTree, item.id) : undefined;
 
       const handleMove = (targetId: string | null) => {
-        if (!item) return;
-        const newTree = structuredClone(albumTree);
-        let extractedItem: AlbumItem | null = null;
-
-        const removeAndGet = (nodes: AlbumItem[], id: string): AlbumItem | null => {
-          for (let i = 0; i < nodes.length; i++) {
-            if (nodes[i].id === id) return nodes.splice(i, 1)[0];
-            if (nodes[i].type === 'group') {
-              const res = removeAndGet((nodes[i] as AlbumGroup).children, id);
-              if (res) return res;
-            }
-          }
-          return null;
-        };
-
-        extractedItem = removeAndGet(newTree, item.id);
-        if (!extractedItem) return;
-
-        if (!targetId) {
-          newTree.push(extractedItem);
-        } else {
-          let inserted = false;
-
-          const insert = (nodes: AlbumItem[]) => {
-            for (const n of nodes) {
-              if (n.id === targetId && n.type === 'group') {
-                n.children.push(extractedItem!);
-                inserted = true;
-                return;
-              } else if (n.type === 'group') {
-                insert(n.children);
-                if (inserted) return;
-              }
-            }
-          };
-
-          insert(newTree);
-
-          if (!inserted) {
-            toast.error(t('contextMenus.toasts.failedMoveInvalid'));
-            return;
-          }
-        }
-
-        invoke(Invokes.SaveAlbums, { tree: newTree })
-          .then(() => invoke(Invokes.GetAlbums))
-          .then((sortedTree: any) => setLibrary({ albumTree: sortedTree }))
-          .catch((err) => toast.error(t('contextMenus.toasts.failedMoveError', { err })));
+        if (item) void moveAlbumItem(item.id, targetId);
       };
 
       const buildMoveSubmenu = (nodes: AlbumItem[]): Option[] => {
@@ -1470,17 +1440,33 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
       const isAtRoot = currentParentId === null;
       const isMoveDisabled = moveOptions.length === 0 && isAtRoot;
 
-      const options: Option[] = [
-        {
-          label: t('contextMenus.albums.newAlbum'),
-          icon: Images,
-          onClick: () => setUI({ albumActionTarget: item?.id || null, isCreateAlbumModalOpen: true }),
-        },
-        {
-          label: t('contextMenus.albums.newGroup'),
-          icon: FolderPlus,
-          onClick: () => setUI({ albumActionTarget: item?.id || null, isCreateAlbumGroupModalOpen: true }),
-        },
+      const isEditingSet = item?.type === 'album' ? item.editingSet === true : section === 'editingSets';
+      const { appSettings, osPlatform } = useSettingsStore.getState();
+      const shortcut = getShortcutLabel('toggle_target_album', appSettings?.keybinds, osPlatform);
+      const shortcutSuffix = shortcut ? ` (${shortcut})` : '';
+      const options: Option[] = isEditingSet
+        ? [{ label: t('editingSets.createTitle'), icon: Images, onClick: () => setUI({ editingSetPaths: [] }) }]
+        : [
+            {
+              label: t('contextMenus.albums.newAlbum'),
+              icon: Images,
+              onClick: () => setUI({ albumActionTarget: item?.id || null, isCreateAlbumModalOpen: true }),
+            },
+            {
+              label: t('contextMenus.albums.createFromFolder'),
+              icon: FolderInput,
+              onClick: () =>
+                void pickAlbumFiles('folder', {
+                  groupId: item?.type === 'group' ? item.id : (currentParentId ?? undefined),
+                }),
+            },
+            {
+              label: t('contextMenus.albums.newGroup'),
+              icon: FolderPlus,
+              onClick: () => setUI({ albumActionTarget: item?.id || null, isCreateAlbumGroupModalOpen: true }),
+            },
+          ];
+      options.push(
         ...(item
           ? [
               { type: OPTION_SEPARATOR },
@@ -1492,15 +1478,45 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
               },
               ...(item.type === 'album'
                 ? [
+                    ...(!isEditingSet
+                      ? [
+                          ...(['files', 'folder'] as const).map((mode) => ({
+                            label:
+                              mode === 'files'
+                                ? t('contextMenus.albums.addFiles')
+                                : t('contextMenus.albums.addFromFolder'),
+                            icon: mode === 'files' ? FileInput : FolderInput,
+                            onClick: async () => {
+                              if (
+                                (await pickAlbumFiles(mode, { albumId: item.id })) &&
+                                useLibraryStore.getState().activeAlbumId === item.id
+                              ) {
+                                await props.handleLibraryRefresh();
+                              }
+                            },
+                          })),
+                        ]
+                      : []),
                     {
-                      label: targetAlbumId === item.id ? t('editingSets.clearTarget') : t('editingSets.useAlbum'),
+                      label:
+                        (targetAlbumId === item.id ? t('editingSets.clearTarget') : t('editingSets.useAlbum')) +
+                        shortcutSuffix,
                       icon: targetAlbumId === item.id ? PinOff : Pin,
-                      onClick: () => {
-                        void setTargetAlbum(targetAlbumId === item.id ? null : item.id);
+                      onClick: async () => {
+                        if (targetAlbumId === item.id) {
+                          await setTargetAlbum(null);
+                        } else if (isEditingSet || (await moveAlbumItem(item.id, null, true))) {
+                          await setTargetAlbum(item.id);
+                        }
                       },
                     },
                     {
-                      label: t('editingSets.exportAlbum'),
+                      label: isEditingSet ? t('editingSets.moveToAlbums') : t('editingSets.moveToEditingSets'),
+                      icon: FolderInput,
+                      onClick: () => void moveAlbumItem(item.id, null, !isEditingSet),
+                    },
+                    {
+                      label: t(isEditingSet ? 'editingSets.exportSet' : 'editingSets.exportAlbum'),
                       icon: FileInput,
                       disabled: (item as Album).images.length === 0,
                       onClick: () => handleExportAlbum(item.id),
@@ -1535,22 +1551,28 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
                   },
                 })),
               },
-              {
-                label: t('contextMenus.albums.moveTo'),
-                icon: FolderInput,
-                disabled: isMoveDisabled,
-                submenu: isMoveDisabled
-                  ? []
-                  : [
-                      {
-                        label: isAtRoot ? t('contextMenus.albums.alreadyAtRoot') : t('contextMenus.albums.rootDir'),
-                        icon: Home,
-                        disabled: isAtRoot,
-                        onClick: isAtRoot ? undefined : () => handleMove(null),
-                      },
-                      ...(moveOptions.length > 0 ? [{ type: OPTION_SEPARATOR }, ...moveOptions] : []),
-                    ],
-              },
+              ...(!isEditingSet
+                ? [
+                    {
+                      label: t('contextMenus.albums.moveTo'),
+                      icon: FolderInput,
+                      disabled: isMoveDisabled,
+                      submenu: isMoveDisabled
+                        ? []
+                        : [
+                            {
+                              label: isAtRoot
+                                ? t('contextMenus.albums.alreadyAtRoot')
+                                : t('contextMenus.albums.rootDir'),
+                              icon: Home,
+                              disabled: isAtRoot,
+                              onClick: isAtRoot ? undefined : () => handleMove(null),
+                            },
+                            ...(moveOptions.length > 0 ? [{ type: OPTION_SEPARATOR }, ...moveOptions] : []),
+                          ],
+                    },
+                  ]
+                : []),
               { type: OPTION_SEPARATOR },
               {
                 label:
@@ -1595,11 +1617,11 @@ export function useAppContextMenus(latestProps: UseAppContextMenusProps) {
               },
             ]
           : []),
-      ];
+      );
 
       showContextMenu(event.clientX, event.clientY, options);
     },
-    [showContextMenu, albumIcons, handleExportAlbum, t],
+    [showContextMenu, albumIcons, handleExportAlbum, props, t],
   );
 
   const handleMainLibraryContextMenu = useCallback(

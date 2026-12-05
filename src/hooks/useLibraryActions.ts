@@ -1,6 +1,7 @@
 import type { FolderTree } from '../components/panel/right/FolderTree';
 import { createElement, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { message, open } from '@tauri-apps/plugin-dialog';
 import { toast } from 'react-toastify';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { canvasToolState, useEditorStore } from '../store/useEditorStore';
@@ -18,7 +19,7 @@ import { globalImageCache } from '../utils/ImageLRUCache';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { computeSortedLibrary } from './useSortedLibrary';
 import { expandGroupedPaths } from '../utils/imageGrouping';
-import { findAlbum } from '../utils/albums';
+import { applyAlbumOrder, findAlbum } from '../utils/albums';
 import i18n from 'i18next';
 import { Panel } from '../components/ui/AppProperties';
 import { getImageFlag } from '../utils/imageFlags';
@@ -34,6 +35,112 @@ const queueAlbumMutation = <T>(operation: () => Promise<T>): Promise<T> => {
   return result;
 };
 
+export async function updateAlbums(update: (tree: AlbumItem[]) => boolean) {
+  return queueAlbumMutation(async () => {
+    const tree = await invoke<AlbumItem[]>(Invokes.GetAlbums);
+    if (!update(tree)) return false;
+    await invoke(Invokes.SaveAlbums, { tree });
+    const albumTree = await invoke<AlbumItem[]>(Invokes.GetAlbums);
+    useLibraryStore.getState().setLibrary({ albumTree });
+    return true;
+  });
+}
+
+export function saveAlbumImageOrder(albumId: string, paths: string[]) {
+  return updateAlbums((tree) => {
+    const album = findAlbum(tree, albumId);
+    if (!album) return false;
+    album.images = applyAlbumOrder(album.images, paths);
+    return true;
+  });
+}
+
+function findAlbumGroup(tree: AlbumItem[], id: string | null): AlbumGroup | undefined {
+  for (const item of tree) {
+    if (item.type !== 'group') continue;
+    if (item.id === id) return item;
+    const found = findAlbumGroup(item.children, id);
+    if (found) return found;
+  }
+}
+
+export async function moveAlbumItem(id: string, groupId: string | null, editingSet?: boolean) {
+  try {
+    const moved = await updateAlbums((tree) => {
+      const take = (nodes: AlbumItem[]): AlbumItem | undefined => {
+        const index = nodes.findIndex((item) => item.id === id);
+        if (index !== -1) return nodes.splice(index, 1)[0];
+        for (const node of nodes) {
+          if (node.type !== 'group') continue;
+          const item = take(node.children);
+          if (item) return item;
+        }
+      };
+      const item = take(tree);
+      const group = groupId ? findAlbumGroup(tree, groupId) : undefined;
+      if (!item || (groupId && !group) || (group && item.type === 'album' && item.editingSet)) return false;
+      if (item.type === 'album' && editingSet !== undefined) item.editingSet = editingSet;
+      (group?.children ?? tree).push(item);
+      return true;
+    });
+    if (moved && editingSet === false && useLibraryStore.getState().targetAlbumId === id) {
+      await setTargetAlbum(null);
+    }
+    if (moved && groupId) {
+      useLibraryStore.getState().setLibrary((state) => ({
+        expandedAlbumGroups: new Set([...state.expandedAlbumGroups, groupId]),
+      }));
+    }
+    return moved;
+  } catch (err) {
+    toast.error(i18n.t('contextMenus.toasts.failedMoveError', { err }));
+    return false;
+  }
+}
+
+export async function pickAlbumFiles(mode: 'files' | 'folder', options: { albumId?: string; groupId?: string } = {}) {
+  try {
+    const selection = await open({ directory: mode === 'folder', multiple: mode === 'files' });
+    if (!selection || !selection.length) return false;
+    const paths = Array.isArray(selection) ? selection : [selection];
+    let includeSubfolders = false;
+    if (mode === 'folder') {
+      const withSubfolders = i18n.t('contextMenus.albums.includeSubfoldersYes');
+      const folderOnly = i18n.t('contextMenus.albums.includeSubfoldersNo');
+      const choice = await message(i18n.t('contextMenus.albums.includeSubfolders'), {
+        buttons: { yes: withSubfolders, no: folderOnly, cancel: i18n.t('contextMenus.editor.cancel') },
+      });
+      if (choice !== withSubfolders && choice !== folderOnly) return false;
+      includeSubfolders = choice === withSubfolders;
+    }
+    const images = await invoke<string[]>(Invokes.CollectAlbumFiles, { paths, includeSubfolders });
+    if (!images.length) {
+      toast.info(i18n.t('contextMenus.albums.noSupportedFiles'));
+      return false;
+    }
+    return await updateAlbums((tree) => {
+      if (options.albumId) {
+        const album = findAlbum(tree, options.albumId);
+        if (!album) return false;
+        album.images = [...new Set([...album.images, ...images])];
+      } else {
+        const group = options.groupId ? findAlbumGroup(tree, options.groupId) : undefined;
+        if (options.groupId && !group) return false;
+        const name =
+          paths[0]
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .pop() || paths[0];
+        (group?.children ?? tree).push({ type: 'album', id: crypto.randomUUID(), name, images });
+      }
+      return true;
+    });
+  } catch (err) {
+    toast.error(i18n.t('contextMenus.toasts.failedAddToAlbum', { err }));
+    return false;
+  }
+}
+
 export async function setTargetAlbum(targetAlbumId: string | null) {
   useLibraryStore.getState().setLibrary({ targetAlbumId });
   const { appSettings, handleSettingsChange } = useSettingsStore.getState();
@@ -41,7 +148,7 @@ export async function setTargetAlbum(targetAlbumId: string | null) {
     await handleSettingsChange({
       ...appSettings,
       targetAlbumId,
-      openTreeSections: [...new Set([...(appSettings.openTreeSections ?? ['current']), 'albums'])],
+      openTreeSections: [...new Set([...(appSettings.openTreeSections ?? ['current']), 'editingSets'])],
     });
 }
 
@@ -353,7 +460,7 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
   }, []);
 
   const handleUpdateExif = useCallback(async (paths: Array<string> | undefined, updates: Record<string, string>) => {
-    const { multiSelectedPaths, imageList, setLibrary } = useLibraryStore.getState();
+    const { multiSelectedPaths, setLibrary } = useLibraryStore.getState();
     const { selectedImage, setEditor } = useEditorStore.getState();
 
     const pathsToUpdate =
@@ -364,7 +471,7 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
           : selectedImage
             ? [selectedImage.path]
             : [];
-    if (pathsToUpdate.length === 0) return;
+    if (pathsToUpdate.length === 0) return false;
 
     const physicalPathsSet = new Set(pathsToUpdate.map((p) => p.split('?vc=')[0]));
     const physicalPathsArray = Array.from(physicalPathsSet);
@@ -396,8 +503,10 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
           });
         }
       });
+      return true;
     } catch (err) {
       toast.error(`Failed to update metadata: ${err}`);
+      return false;
     }
   }, []);
 
@@ -437,9 +546,11 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
 
       if (shiftKey && shiftAnchor) {
         const settings = useSettingsStore.getState();
-        // Recursive ranges follow the rendered folder order and omit collapsed sections.
+        // Recursive folders and a filename-order draft can differ from the normal sort order.
         const visibleRangePaths =
-          settings.appSettings?.libraryViewMode === LibraryViewMode.Recursive ? options.visibleImagePaths : undefined;
+          libraryState.photoOrderDraft || settings.appSettings?.libraryViewMode === LibraryViewMode.Recursive
+            ? options.visibleImagePaths
+            : undefined;
         const rangePaths = visibleRangePaths ?? computeSortedLibrary(libraryState, settings).map((image) => image.path);
         const anchorIndex = rangePaths.indexOf(shiftAnchor);
         const currentIndex = rangePaths.indexOf(path);
@@ -524,7 +635,9 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
     const { rootPaths, expandedFolders, setLibrary } = useLibraryStore.getState();
     const { appSettings } = useSettingsStore.getState();
 
-    const showImageCounts = appSettings?.enableFolderImageCounts ?? false;
+    const showImageCounts = Boolean(
+      appSettings?.enableFolderImageCounts || appSettings?.folderTreeSort?.key === 'imageCount',
+    );
     const pinnedFolders = appSettings?.pinnedFolders || [];
     const expandedArray = Array.from(expandedFolders);
 
@@ -728,11 +841,11 @@ export function useLibraryActions(handleImageSelect?: (path: string, openInEdito
 
   const handleCreateEditingSet = useCallback(async (name: string, paths: string[]): Promise<Album | undefined> => {
     const images = [...new Set(paths)];
-    if (!name.trim() || !images.length) return;
+    if (!name.trim()) return;
     return queueAlbumMutation(async () => {
       try {
         const tree = await invoke<AlbumItem[]>(Invokes.GetAlbums);
-        const album: Album = { id: crypto.randomUUID(), name: name.trim(), type: 'album', images };
+        const album: Album = { id: crypto.randomUUID(), name: name.trim(), type: 'album', editingSet: true, images };
         await invoke(Invokes.SaveAlbums, { tree: [...tree, album] });
         const albumTree = await invoke<AlbumItem[]>(Invokes.GetAlbums);
         useLibraryStore.getState().setLibrary({ albumTree });

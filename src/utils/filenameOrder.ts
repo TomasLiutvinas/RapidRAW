@@ -1,37 +1,53 @@
-export const FILENAME_ORDER_PREFIX_REGEX = /^RR_\d{8}__(.+)$/;
+const nameCollator = new Intl.Collator(undefined, { numeric: true });
 
-export const stripFilenameOrderPrefix = (fileName: string): string => {
-  return fileName.match(FILENAME_ORDER_PREFIX_REGEX)?.[1] || fileName;
-};
+export function getPhotoFilename(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
 
-export const getParentDir = (filePath: string): string => {
-  const physicalPath = filePath.split('?vc=')[0];
-  const separator = physicalPath.includes('/') ? '/' : '\\';
-  const index = physicalPath.lastIndexOf(separator);
-  return index === -1 ? '' : physicalPath.substring(0, index);
-};
+export function comparePhotoFilenames(a: string, b: string): number {
+  return nameCollator.compare(a, b) || a.localeCompare(b);
+}
 
-export const replacePathPreservingVirtualSuffix = (path: string, renames: Record<string, string>): string => {
-  const [physicalPath, virtualSuffix] = path.split('?vc=');
-  const renamed = renames[physicalPath] || renames[path];
-  if (!renamed) return path;
-  return virtualSuffix ? `${renamed}?vc=${virtualSuffix}` : renamed;
-};
+export function getOrderFolder(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return path.slice(0, (slash === -1 ? path.lastIndexOf('\\') : slash) + 1);
+}
 
-export const reorderPathsAsBlock = (
-  orderedPaths: string[],
+export interface PhotoOrderDrag {
+  path: string;
+  moving: Set<string>;
+  positions: Map<string, number>;
+}
+
+export function getPhotoDropSide(drag: PhotoOrderDrag | null, targetPath: string): 'before' | 'after' | undefined {
+  if (!drag || drag.moving.has(targetPath)) return;
+  const from = drag.positions.get(drag.path);
+  const to = drag.positions.get(targetPath);
+  if (from === undefined || to === undefined) return;
+  return from < to ? 'after' : 'before';
+}
+
+export function movePhotosInOrder(
+  paths: string[],
   selectedPaths: string[],
-  direction: 'up' | 'down',
-  step: number,
-): string[] => {
-  const selected = new Set(selectedPaths);
-  const block = orderedPaths.filter((path) => selected.has(path));
-  if (block.length === 0) return orderedPaths;
+  draggedPath: string,
+  targetPath: string,
+): string[] {
+  const from = paths.indexOf(draggedPath);
+  const to = paths.indexOf(targetPath);
+  if (from === -1 || to === -1 || from === to) return paths;
 
-  const firstIndex = orderedPaths.findIndex((path) => selected.has(path));
-  const remaining = orderedPaths.filter((path) => !selected.has(path));
-  const insertIndex =
-    direction === 'up' ? Math.max(0, firstIndex - step) : Math.min(remaining.length, firstIndex + step);
+  const moving = new Set(selectedPaths.includes(draggedPath) ? selectedPaths : [draggedPath]);
+  if (moving.has(targetPath)) return paths;
 
-  return [...remaining.slice(0, insertIndex), ...block, ...remaining.slice(insertIndex)];
-};
+  const block = paths.filter((path) => moving.has(path));
+  const remaining = paths.filter((path) => !moving.has(path));
+  const insertAt = remaining.indexOf(targetPath) + (from < to ? 1 : 0);
+  return [...remaining.slice(0, insertAt), ...block, ...remaining.slice(insertAt)];
+}
+
+export function remapOrderedPhotoPath(path: string, renames: Record<string, string>): string {
+  const index = path.lastIndexOf('?vc=');
+  const base = index === -1 ? path : path.slice(0, index);
+  return renames[base] ? renames[base] + (index === -1 ? '' : path.slice(index)) : path;
+}

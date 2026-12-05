@@ -251,19 +251,23 @@ const Slider = ({
 
     const handleWheel = (event: WheelEvent) => {
       const { disabled, value, min, max, step, decimalPlaces } = wheelStateRef.current;
-      if (disabled || !event.shiftKey) {
+      if (disabled || (event.deltaY === 0 && event.deltaX === 0)) {
         return;
       }
 
       event.preventDefault();
+      event.stopPropagation();
       claimSpeedEdit();
       const direction = -Math.sign(event.deltaY || event.deltaX);
-      const newValue = value + direction * step;
+      const multiplier = event.ctrlKey || event.metaKey ? 3 : 1;
+      const increment = Math.min(step * multiplier, Math.max(step, (max - min) * 0.01));
+      const newValue = value + direction * increment;
       const roundedNewValue = parseFloat(newValue.toFixed(decimalPlaces));
 
       const clampedValue = Math.max(min, Math.min(max, roundedNewValue));
 
       if (clampedValue !== value && !isNaN(clampedValue)) {
+        wheelStateRef.current.value = clampedValue;
         isWheelActivelyChangingRef.current = true;
         setDisplayValue(clampedValue);
         setInputValue(String(clampedValue));
@@ -666,12 +670,12 @@ const Slider = ({
 
   return (
     <div
-      className={`mb-2 group ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+      className={`adjustment-slider mb-2 group ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       ref={containerRef}
       data-speed-edit-id={speedEditId}
       onPointerDownCapture={disabled ? undefined : claimSpeedEdit}
     >
-      <div className="flex justify-between items-center mb-1">
+      <div className="slider-label-row flex justify-between items-center mb-1">
         <div
           className={`grid ${typeof label === 'string' && !disabled ? 'cursor-pointer' : ''}`}
           onClick={typeof label === 'string' && !disabled ? handleReset : undefined}
@@ -727,7 +731,7 @@ const Slider = ({
         </div>
       </div>
 
-      <div className="relative w-full h-5">
+      <div className="slider-track-row relative w-full h-5">
         <div
           className={`absolute top-1/2 left-0 w-full h-1.5 -translate-y-1/2 rounded-full pointer-events-none ${
             trackClassName || 'bg-card-active'

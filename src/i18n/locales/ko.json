@@ -1824,7 +1824,7 @@
     "quickComment": {
       "cancel": "Cancel",
       "close": "Close comment editor",
-      "hint": "Ctrl/⌘ + Enter to save",
+      "hint": "Ctrl+Enter to save",
       "placeholder": "Write a short comment for this photo...",
       "save": "Save",
       "title": "Photo Comment"

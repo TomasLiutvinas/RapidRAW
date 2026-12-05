@@ -1696,6 +1696,12 @@ fn export_adjustments_as_lut(
     Ok(cube_lut)
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct ExportAlbumDestination {
+    id: Option<String>,
+    name: Option<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn export_images_impl(
     paths: Vec<String>,
@@ -1708,6 +1714,7 @@ pub(crate) async fn export_images_impl(
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
     completion_tx: Option<tokio::sync::oneshot::Sender<Result<(), usize>>>,
+    album_destination: Option<ExportAlbumDestination>,
 ) -> Result<(), String> {
     let cancellation_token = register_export_task(&state.export_task_token)?;
     *WATERMARK_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -2198,22 +2205,28 @@ pub(crate) async fn export_images_impl(
                 if cancellation_token_clone.load(Ordering::SeqCst) {
                     Err("Export cancelled".to_string())
                 } else {
-                    result
+                    result.map(|()| output_path)
                 }
             });
 
             join_handles.push(handle);
         }
 
-        let mut results = Vec::new();
+        let mut exported_paths = Vec::new();
+        let mut errors = Vec::new();
         for handle in join_handles {
             match handle.await {
-                Ok(res) => results.push(res),
-                Err(e) => results.push(Err(format!("Thread crashed: {}", e))),
+                Ok(Ok(path))
+                    if album_destination.is_some() && crate::formats::is_supported_image_file(&path) =>
+                {
+                    exported_paths.push(path.to_string_lossy().into_owned());
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => errors.push(error),
+                Err(error) => errors.push(format!("Thread crashed: {error}")),
             }
         }
 
-        let errors: Vec<String> = results.into_iter().filter_map(Result::err).collect();
         let error_count = errors.len();
         let export_state = app_handle.state::<AppState>();
         let finalized = finish_export_task(
@@ -2224,6 +2237,15 @@ pub(crate) async fn export_images_impl(
                     log::info!("Batch export cancelled and worker cleanup completed");
                     let _ = app_handle.emit("export-cancelled", ());
                     return;
+                }
+
+                if let Some(destination) = album_destination
+                    && !exported_paths.is_empty()
+                {
+                    let _ = app_handle.emit(
+                        "export-album-outputs",
+                        serde_json::json!({ "destination": destination, "paths": exported_paths }),
+                    );
                 }
 
                 for error in &errors {
@@ -2288,6 +2310,7 @@ pub(crate) async fn export_images_and_wait(
         state,
         app_handle,
         Some(tx),
+        None,
     )
     .await?;
 
@@ -2309,6 +2332,7 @@ pub async fn export_images(
     output_format: String,
     current_edit_path: Option<String>,
     current_edit_adjustments: Option<Value>,
+    album_destination: Option<ExportAlbumDestination>,
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
@@ -2326,6 +2350,7 @@ pub async fn export_images(
         state,
         app_handle,
         None,
+        album_destination,
     )
     .await
 }

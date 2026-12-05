@@ -3,7 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { homeDir } from '@tauri-apps/api/path';
 import { toast } from 'react-toastify';
-import { useLibraryStore } from '../store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from '../store/useLibraryStore';
+import { findAlbum } from '../utils/albums';
 import { canvasToolState, useEditorStore } from '../store/useEditorStore';
 import { useUIStore } from '../store/useUIStore';
 import { useProcessStore } from '../store/useProcessStore';
@@ -137,6 +138,8 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
       cardBrowseRoot: null,
       currentFolderPath: null,
       activeAlbumId: null,
+      photoOrderDraft: null,
+      photoOrderDrag: null,
       imageList: [],
       imageRatings: {},
       folderTrees: [],
@@ -366,7 +369,7 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
     ) => {
       const { appSettings, handleSettingsChange } = useSettingsStore.getState();
       const { pinnedFolders } = appSettings || { pinnedFolders: [] };
-      const { setFilterCriteria, setLibrary, sortCriteria } = useLibraryStore.getState();
+      const { setLibrary, sortCriteria } = useLibraryStore.getState();
       const { setUI } = useUIStore.getState();
       const { setProcess } = useProcessStore.getState();
       const { selectedImage, resetHistory, setEditor } = useEditorStore.getState();
@@ -377,16 +380,11 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
       }
 
       const folderMark = resolveFolderMark(path, appSettings?.folderMarks);
-      if (folderMark === FolderMark.Raw) {
-        setFilterCriteria({ colors: [], rating: 0, rawStatus: RawStatus.RawOnly, editedStatus: EditedStatus.All });
-      } else {
-        setFilterCriteria({ colors: [], rating: 0, rawStatus: RawStatus.All, editedStatus: EditedStatus.All });
-      }
 
       if (!preserveEditor) {
         await invoke('cancel_thumbnail_generation');
         clearThumbnailQueue();
-        setLibrary({ isViewLoading: true, activeAlbumId: null, libraryScrollTop: 0 });
+        setLibrary({ isViewLoading: true, libraryScrollTop: 0 });
         setProcess({ thumbnails: {}, mediumThumbnails: {} });
         globalImageCache.clear();
         setUI({ activeView: 'library' });
@@ -428,11 +426,21 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
           }
         }
 
-        setLibrary({
+        setLibrary((state) => ({
           currentFolderPath: path,
+          activeAlbumId: null,
+          photoOrderDraft: null,
+          photoOrderDrag: null,
           expandedFolders: newExpandedFolders,
+          filterCriteria: {
+            ...state.filterCriteria,
+            colors: [],
+            rating: 0,
+            rawStatus: folderMark === FolderMark.Raw ? RawStatus.RawOnly : RawStatus.All,
+            editedStatus: EditedStatus.All,
+          },
           ...(preserveEditor ? {} : { imageList: [], multiSelectedPaths: [], libraryActivePath: null }),
-        });
+        }));
 
         if (!preserveEditor && selectedImage) {
           debouncedSave.flush();
@@ -483,7 +491,7 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
 
   const handleSelectAlbum = useCallback(
     async (albumId: string, albumName: string, imagePaths: string[], preserveEditor = false, skipHistory = false) => {
-      const { setLibrary, sortCriteria } = useLibraryStore.getState();
+      const { setLibrary } = useLibraryStore.getState();
       const { setUI } = useUIStore.getState();
 
       if (!skipHistory) {
@@ -504,16 +512,20 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
         return currentFolderPath === albumFolderPath && activeAlbumId === albumId;
       };
 
-      setLibrary({
+      setLibrary((state) => ({
         isViewLoading: true,
         currentFolderPath: albumFolderPath,
         activeAlbumId: albumId,
-      });
+        photoOrderDraft: null,
+        photoOrderDrag: null,
+        filterCriteria: { ...state.filterCriteria, rawStatus: state.albumRawStatus },
+      }));
 
       try {
+        const album = findAlbum(useLibraryStore.getState().albumTree, albumId);
         const files: ImageFile[] = isImmichAlbumId(albumId)
           ? await getImmichAlbumImages(albumId)
-          : await invoke(Invokes.GetAlbumImages, { paths: imagePaths });
+          : await invoke(Invokes.GetAlbumImages, { paths: album?.images ?? imagePaths });
         if (!isCurrentAlbum()) return true;
 
         const initialRatings: Record<string, number> = {};
@@ -526,7 +538,7 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
           ...(preserveEditor ? {} : { multiSelectedPaths: [], libraryActivePath: null }),
         });
 
-        await loadExifForImages(files, albumFolderPath, sortCriteria.key, setLibrary);
+        await loadExifForImages(files, albumFolderPath, getViewSortCriteria(useLibraryStore.getState()).key, setLibrary);
         return true;
       } catch (err) {
         console.error('Failed to load album images:', err);

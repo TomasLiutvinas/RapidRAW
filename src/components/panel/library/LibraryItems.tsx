@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import { useDraggable } from '@dnd-kit/core';
+import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { COLOR_LABELS, Color } from '../../../utils/adjustments';
 import FlagBadges from '../../ui/FlagBadges';
 import { PhotoCommentBadge } from '../../ui/PhotoComment';
@@ -24,10 +24,33 @@ import { TextColors, TextVariants, TextWeights, TEXT_COLOR_KEYS } from '../../..
 import { ColumnWidths } from '../MainLibrary';
 import { useProcessStore } from '../../../store/useProcessStore';
 import { useSettingsStore } from '../../../store/useSettingsStore';
-import { useLibraryStore } from '../../../store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from '../../../store/useLibraryStore';
+import { useUIStore } from '../../../store/useUIStore';
 import { isImmichAlbumId } from '../../immich/immichApi';
 import { IconAperture, IconFocalLength, IconIso, IconShutter } from '../editor/ExifIcons';
 import { useCtrlClickMenuGuard } from '../../../hooks/useCtrlClickMenuGuard';
+import { getPhotoDropSide } from '../../../utils/filenameOrder';
+
+export function PhotoOrderMarker({
+  side,
+  vertical = false,
+}: {
+  side: 'before' | 'after' | undefined;
+  vertical?: boolean;
+}) {
+  if (!side) return null;
+  return (
+    <span
+      aria-hidden="true"
+      data-photo-drop-side={side}
+      className={clsx(
+        'pointer-events-none absolute z-30 rounded-full bg-accent ring-1 ring-bg-primary',
+        vertical ? 'inset-y-1 w-1' : 'inset-x-1 h-1',
+        vertical ? (side === 'before' ? 'left-0' : 'right-0') : side === 'before' ? 'top-0' : 'bottom-0',
+      )}
+    />
+  );
+}
 
 const LIST_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const LIST_TIME_FORMAT = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' });
@@ -36,6 +59,39 @@ interface ImageLayer {
   id: string;
   url: string;
   opacity: number;
+}
+
+function useLibraryImageDrag(path: string) {
+  const isLibrary = useUIStore((state) => state.activeView === 'library');
+  const isOrdering = useLibraryStore(
+    (state) => state.photoOrderDraft !== null || getViewSortCriteria(state).key === 'album_order',
+  );
+  const isSequencing = useLibraryStore((state) => state.photoOrderDraft?.kind === 'sequence');
+  const isSaving = useLibraryStore((state) => state.photoOrderPending);
+  const { setNodeRef: setDragRef, ...drag } = useDraggable({
+    id: `image-${path}`,
+    data: { type: 'library-image', path },
+    disabled: isSaving,
+  });
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: `photo-order-${path}`,
+    data: { type: 'photo-order', path },
+    disabled: !isLibrary || !isOrdering || isSaving || isSequencing,
+  });
+  const setNodeRef = useCallback(
+    (node: HTMLElement | null) => {
+      setDragRef(node);
+      setDropRef(node);
+    },
+    [setDragRef, setDropRef],
+  );
+  const dropSide = useLibraryStore((state) => getPhotoDropSide(state.photoOrderDrag, path));
+  return {
+    ...drag,
+    listeners: isSequencing ? undefined : drag.listeners,
+    setNodeRef,
+    dropSide: isOver ? dropSide : undefined,
+  };
 }
 
 const ThumbnailComponent = ({
@@ -99,10 +155,7 @@ const ThumbnailComponent = ({
     hadDataOnPathChange.current = !!data;
   }
 
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `image-${path}`,
-    data: { type: 'library-image', path },
-  });
+  const { attributes, listeners, setNodeRef, isDragging, dropSide } = useLibraryImageDrag(path);
 
   const { baseName, isVirtualCopy } = useMemo(() => {
     const fullFileName = path.split(/[\\/]/).pop() || '';
@@ -207,6 +260,7 @@ const ThumbnailComponent = ({
         isDragging && 'opacity-50 ring-2 ring-accent z-50',
       )}
       data-bench-id="thumbnail"
+      data-photo-order-path={path}
       {...ctrlClickMenuGuard}
       onClick={(e: any) => {
         e.stopPropagation();
@@ -215,6 +269,7 @@ const ThumbnailComponent = ({
       onContextMenu={(e: any) => onContextMenu(e, path)}
       onDoubleClick={() => onImageDoubleClick(path)}
     >
+      <PhotoOrderMarker side={dropSide} vertical />
       {selectionModeActive && (
         <div
           className={clsx(
@@ -603,10 +658,7 @@ const ListItemComponent = ({
     hadDataOnPathChange.current = !!data;
   }
 
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `image-${path}`,
-    data: { type: 'library-image', path },
-  });
+  const { attributes, listeners, setNodeRef, isDragging, dropSide } = useLibraryImageDrag(path);
 
   const { baseName, isVirtualCopy } = useMemo(() => {
     const fullFileName = path.split(/[\\/]/).pop() || '';
@@ -725,8 +777,15 @@ const ListItemComponent = ({
       ref={setNodeRef}
       {...listeners}
       {...attributes}
-      className={`flex items-center w-full h-full cursor-pointer transition-all duration-150 ${borderClass} ${roundingClass} ${stateClass} ${isDragging ? 'opacity-50 ring-2 ring-accent z-50' : ''}`}
+      className={clsx(
+        'relative flex items-center w-full h-full cursor-pointer transition-all duration-150',
+        borderClass,
+        roundingClass,
+        stateClass,
+        isDragging && 'opacity-50 ring-2 ring-accent z-50',
+      )}
       {...ctrlClickMenuGuard}
+      data-photo-order-path={path}
       onClick={(e: any) => {
         e.stopPropagation();
         handleClick(e);
@@ -734,6 +793,7 @@ const ListItemComponent = ({
       onContextMenu={(e: any) => onContextMenu(e, path)}
       onDoubleClick={() => onImageDoubleClick(path)}
     >
+      <PhotoOrderMarker side={dropSide} />
       {selectionModeActive && (
         <div className="flex items-center justify-center w-8 h-full shrink-0">
           <div
@@ -939,6 +999,7 @@ export const Row = ({
   onToggleRecursiveFolder,
   groupBadgeInfo,
   onAspectRatioLoaded,
+  sequencePositions,
 }: any) => {
   const { t } = useTranslation();
   const row = rows[index];
@@ -1055,10 +1116,12 @@ export const Row = ({
         }
 
         const currentItemWidth = row.justifiedWidths ? row.justifiedWidths[imageIndex] : itemWidth;
+        const sequencePosition = sequencePositions?.get(imageFile.path);
 
         return (
           <div
             key={imageFile.path}
+            className="relative"
             style={{
               width: isListView ? '100%' : currentItemWidth,
               height: isListView ? itemHeight : row.rowHeight || itemHeight,
@@ -1103,6 +1166,14 @@ export const Row = ({
                 groupBadgeLabel={imageFile.group_id && groupBadgeInfo?.get(imageFile.group_id)?.label}
                 onAspectRatioLoaded={onAspectRatioLoaded}
               />
+            )}
+            {sequencePosition !== undefined && (
+              <span
+                className="pointer-events-none absolute right-1 top-1 z-10 rounded bg-accent px-1.5 py-0.5 text-xs font-semibold tabular-nums text-button-text"
+                aria-label={t('albumOrder.position', { position: sequencePosition })}
+              >
+                {sequencePosition}
+              </span>
             )}
           </div>
         );

@@ -56,6 +56,7 @@ mod image_loader;
 mod image_preload;
 mod image_processing;
 mod immich;
+mod import_dedup;
 mod inpainting;
 mod launch_request;
 mod lens_blur;
@@ -2907,6 +2908,7 @@ pub fn run() {
             file_management::read_exif_for_paths,
             file_management::list_images_in_dir,
             file_management::list_images_recursive,
+            file_management::collect_album_files,
             file_management::get_folder_tree,
             file_management::get_folder_children,
             file_management::get_pinned_folder_trees,

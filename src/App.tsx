@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useCloudStore } from './store/useCloudStore';
 import { ToastContainer, toast, Slide } from 'react-toastify';
+import i18n from 'i18next';
 import {
   DndContext,
   DragOverlay,
@@ -44,7 +45,9 @@ import {
   getReopenedPanelWidth,
   useUIStore,
 } from './store/useUIStore';
-import { useLibraryStore } from './store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from './store/useLibraryStore';
+import { getPhotoDropSide, movePhotosInOrder, remapOrderedPhotoPath } from './utils/filenameOrder';
+import { globalImageCache } from './utils/ImageLRUCache';
 import { canvasToolState, useEditorStore } from './store/useEditorStore';
 import { JobKind, useProcessStore } from './store/useProcessStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -63,7 +66,7 @@ import ExternalEditBar from './components/ui/ExternalEditBar';
 import { Status } from './components/ui/ExportImportProperties';
 
 import { useEditorActions } from './hooks/useEditorActions';
-import { useLibraryActions } from './hooks/useLibraryActions';
+import { moveAlbumItem, saveAlbumImageOrder, useLibraryActions } from './hooks/useLibraryActions';
 import { useProductivityActions } from './hooks/useProductivityActions';
 
 import { useAppInitialization } from './hooks/useAppInitialization';
@@ -72,10 +75,12 @@ import './i18n';
 
 import {
   Invokes,
+  AlbumItem,
   ImageFile,
   LibraryViewMode,
   Panel,
   PanelRegion,
+  SortDirection,
   Theme,
   ThumbnailSize,
   ThumbnailAspectRatio,
@@ -148,8 +153,48 @@ function ImageDragOverlayNode({ activeItem }: { activeItem: { path: string; path
   );
 }
 
+function photoOrderTargetAt(point: { x: number; y: number } | null): string | undefined {
+  if (!point) return;
+  const hit = document.elementFromPoint(point.x, point.y);
+  const gallery = hit?.closest<HTMLElement>('[data-photo-order-scroll]');
+  if (!gallery) return;
+  const photo = hit?.closest<HTMLElement>('[data-photo-order-path]');
+  if (photo) return photo.dataset.photoOrderPath;
+
+  const bounds = gallery.getBoundingClientRect();
+  let closestPath: string | undefined;
+  let closestDistance = 13;
+  for (const candidate of gallery.querySelectorAll<HTMLElement>('[data-photo-order-path]')) {
+    const rect = candidate.getBoundingClientRect();
+    const left = Math.max(bounds.left, rect.left);
+    const top = Math.max(bounds.top, rect.top);
+    const right = Math.min(bounds.right, rect.right);
+    const bottom = Math.min(bounds.bottom, rect.bottom);
+    if (left >= right || top >= bottom) continue;
+    const dx = Math.max(left - point.x, point.x - right, 0);
+    const dy = Math.max(top - point.y, point.y - bottom, 0);
+    const distance = Math.hypot(dx, dy);
+    if (distance < closestDistance) {
+      closestDistance = distance;
+      closestPath = candidate.dataset.photoOrderPath;
+    }
+  }
+  return closestPath;
+}
+
 function App() {
   const [activeImageDragItem, setActiveImageDragItem] = useState<{ path: string; paths: string[] } | null>(null);
+  const photoOrderPointer = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const rememberRelease = (event: PointerEvent) => {
+      if (useLibraryStore.getState().photoOrderDrag) {
+        photoOrderPointer.current = { x: event.clientX, y: event.clientY };
+      }
+    };
+    window.addEventListener('pointerup', rememberRelease, true);
+    return () => window.removeEventListener('pointerup', rememberRelease, true);
+  }, []);
 
   const { appSettings, theme, osPlatform, handleSettingsChange } = useSettingsStore(
     useShallow((state) => ({
@@ -395,6 +440,7 @@ function App() {
   useImagePreloader(sortedImageList);
 
   const handleLibraryRefresh = useCallback(async () => {
+    await refreshAllFolderTrees();
     if (currentFolderPath) {
       if (currentFolderPath.startsWith('Album: ')) {
         const { activeAlbumId, albumTree } = useLibraryStore.getState();
@@ -418,7 +464,80 @@ function App() {
         await handleSelectSubfolder(currentFolderPath, false, undefined, false, true);
       }
     }
-  }, [currentFolderPath, handleSelectSubfolder, handleSelectAlbum]);
+  }, [currentFolderPath, handleSelectSubfolder, handleSelectAlbum, refreshAllFolderTrees]);
+
+  const handleSavePhotoOrder = async (paths: string[]) => {
+    const { photoOrderPending, photoOrderDraft, currentFolderPath, activeAlbumId, setLibrary } =
+      useLibraryStore.getState();
+    if (photoOrderPending || !photoOrderDraft) return;
+    setLibrary({ photoOrderPending: true });
+    const isCurrentLocation = () => {
+      const state = useLibraryStore.getState();
+      return state.currentFolderPath === currentFolderPath && state.activeAlbumId === activeAlbumId;
+    };
+
+    try {
+      if (photoOrderDraft.kind !== 'filename') {
+        if (!activeAlbumId || !(await saveAlbumImageOrder(activeAlbumId, paths))) {
+          toast.error(i18n.t('albumOrder.saveFailed'));
+          return;
+        }
+        if (isCurrentLocation()) {
+          setLibrary({ photoOrderDraft: null });
+          useLibraryStore.getState().setViewSortCriteria({ key: 'album_order', order: SortDirection.Ascending });
+        }
+        return;
+      }
+      const { renames } = await invoke<{ renames: Record<string, string> }>(Invokes.ReorderFilesByName, {
+        orderedPaths: paths,
+      });
+      const remap = (path: string) => remapOrderedPhotoPath(path, renames);
+      const remapNullable = (path: string | null) => (path === null ? null : remap(path));
+      const remapKeys = <T,>(entries: Record<string, T>): Record<string, T> =>
+        Object.fromEntries(Object.entries(entries).map(([path, value]) => [remap(path), value]));
+
+      clearThumbnailQueue();
+      globalImageCache.clear();
+      cachedEditStateRef.current = null;
+      useProcessStore.getState().setProcess((state) => ({
+        thumbnails: remapKeys(state.thumbnails),
+        mediumThumbnails: remapKeys(state.mediumThumbnails),
+      }));
+      setLibrary((state) => ({
+        photoOrderDraft: null,
+        imageList: state.imageList.map((image) => ({ ...image, path: remap(image.path) })),
+        imageRatings: remapKeys(state.imageRatings),
+        exifByPath: remapKeys(state.exifByPath),
+        multiSelectedPaths: state.multiSelectedPaths.map(remap),
+        libraryActivePath: remapNullable(state.libraryActivePath),
+        selectionAnchorPath: remapNullable(state.selectionAnchorPath),
+        navHistory: state.navHistory.map((entry) =>
+          entry.images ? { ...entry, images: entry.images.map(remap) } : entry,
+        ),
+      }));
+      const editor = useEditorStore.getState();
+      const selectedPath = editor.selectedImage?.path;
+      if (selectedPath && remap(selectedPath) !== selectedPath) {
+        editor.setEditor({ selectedImage: null, finalPreviewUrl: null, uncroppedAdjustedPreviewUrl: null });
+      }
+
+      try {
+        const albumTree = await invoke<AlbumItem[]>(Invokes.GetAlbums);
+        setLibrary({ albumTree });
+        if (isCurrentLocation()) await handleLibraryRefresh();
+      } catch (error) {
+        toast.error(i18n.t('filenameOrder.refreshFailed', { error: String(error) }));
+      }
+    } catch (error) {
+      toast.error(
+        photoOrderDraft.kind !== 'filename'
+          ? i18n.t('albumOrder.saveFailed')
+          : i18n.t('filenameOrder.failed', { error: String(error) }),
+      );
+    } finally {
+      setLibrary({ photoOrderPending: false });
+    }
+  };
 
   const {
     executeDelete,
@@ -809,9 +928,26 @@ function App() {
       setLayoutDragItem(e.active.data.current.panel as Panel);
     } else if (e.active.data.current?.type === 'library-image') {
       const path = e.active.data.current.path;
-      const multiSelected = useLibraryStore.getState().multiSelectedPaths;
-      const paths = multiSelected.includes(path) ? multiSelected : [path];
+      const library = useLibraryStore.getState();
+      const paths = library.multiSelectedPaths.includes(path) ? library.multiSelectedPaths : [path];
       setActiveImageDragItem({ path, paths });
+      const target = e.activatorEvent?.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-photo-order-scroll]') &&
+        library.photoOrderDraft?.kind !== 'sequence' &&
+        (library.photoOrderDraft || getViewSortCriteria(library).key === 'album_order')
+      ) {
+        const order = library.photoOrderDraft?.paths ?? sortedImageList.map((image) => image.path);
+        photoOrderPointer.current = null;
+        library.setLibrary({
+          photoOrderDrag: {
+            path,
+            moving: new Set(paths),
+            positions: new Map(order.map((item, index) => [item, index])),
+          },
+        });
+      }
     }
   };
 
@@ -834,12 +970,36 @@ function App() {
     setActiveImageDragItem(null);
     const { active, over } = e;
 
+    const library = useLibraryStore.getState();
+    const { photoOrderDraft, photoOrderDrag, photoOrderPending, setLibrary } = library;
+    if (photoOrderDrag) {
+      const targetPath = photoOrderTargetAt(photoOrderPointer.current);
+      photoOrderPointer.current = null;
+      setLibrary({ photoOrderDrag: null });
+      if (photoOrderDraft?.kind === 'sequence') return;
+      if (targetPath) {
+        if (photoOrderPending) return;
+        if (!photoOrderDraft && getViewSortCriteria(library).key !== 'album_order') return;
+        if (!getPhotoDropSide(photoOrderDrag, targetPath)) return;
+        const originalPaths = photoOrderDraft?.originalPaths ?? sortedImageList.map((image) => image.path);
+        const draft = photoOrderDraft ?? { kind: 'album' as const, originalPaths, paths: originalPaths };
+        const paths = movePhotosInOrder(draft.paths, [...photoOrderDrag.moving], photoOrderDrag.path, targetPath);
+        if (paths !== draft.paths) setLibrary({ photoOrderDraft: { ...draft, paths } });
+        return;
+      }
+      if (photoOrderDraft) return;
+    }
+
     if (active.data.current?.type === 'layout-tab' && over?.data.current?.type === 'layout-region') {
       movePanel(active.data.current.panel as Panel, over.data.current.region as PanelRegion);
     }
 
     if (appSettings?.hideCollapsedPanels && active.data.current?.type === 'layout-tab' && over?.data.current?.region) {
       openHiddenSide(over.data.current.region as PanelRegion);
+    }
+
+    if (active.data.current?.type === 'album-item' && over?.data.current?.type === 'album-group') {
+      void moveAlbumItem(active.data.current.id, over.data.current.id);
     }
 
     if (active.data.current?.type === 'library-image' && over?.data.current?.type === 'folder') {
@@ -919,7 +1079,32 @@ function App() {
             sensors={layoutSensors}
             onDragStart={handleDragStart}
             onDragEnd={handleDragEnd}
-            collisionDetection={pointerWithin}
+            onDragCancel={() => {
+              setLayoutDragItem(null);
+              setActiveImageDragItem(null);
+              photoOrderPointer.current = null;
+              useLibraryStore.getState().setLibrary({ photoOrderDrag: null });
+            }}
+            collisionDetection={(args) => {
+              const { photoOrderDraft, photoOrderDrag } = useLibraryStore.getState();
+              if (photoOrderDrag && args.active.id === `image-${photoOrderDrag.path}`) {
+                photoOrderPointer.current = args.pointerCoordinates;
+                const targetPath = photoOrderTargetAt(args.pointerCoordinates);
+                if (targetPath) {
+                  return getPhotoDropSide(photoOrderDrag, targetPath) ? [{ id: `photo-order-${targetPath}` }] : [];
+                }
+                if (photoOrderDraft) return [];
+              }
+              const albumItem = args.active.data.current?.type === 'album-item';
+              return pointerWithin({
+                ...args,
+                droppableContainers: args.droppableContainers.filter((container) =>
+                  albumItem
+                    ? container.data.current?.type === 'album-group'
+                    : container.data.current?.type !== 'photo-order',
+                ),
+              });
+            }}
             measuring={DND_MEASURING}
           >
             <div className="flex flex-row grow h-full min-h-0">
@@ -1009,6 +1194,7 @@ function App() {
                     handleNavigateToFolder={(path) => handleSelectSubfolder(path, false, undefined, true)}
                     handleImportClick={handleImportClick}
                     handleLibraryRefresh={handleLibraryRefresh}
+                    handleSavePhotoOrder={handleSavePhotoOrder}
                     handleCopyAdjustments={handleCopyAdjustments}
                     handlePasteAdjustments={handlePasteAdjustments}
                     handleResetAdjustments={handleResetAdjustments}
@@ -1043,7 +1229,11 @@ function App() {
                 />
               )}
             </div>
-            <DragOverlay modifiers={activeImageDragItem ? [imageDragModifier] : undefined} dropAnimation={null}>
+            <DragOverlay
+              modifiers={activeImageDragItem ? [imageDragModifier] : undefined}
+              dropAnimation={null}
+              style={{ pointerEvents: 'none' }}
+            >
               {activeLayoutDragItem && ActiveOverlayIcon ? (
                 <div className="w-10 h-10 bg-surface shadow-2xl rounded-md flex items-center justify-center text-text-primary ring-1 ring-border-color">
                   <ActiveOverlayIcon size={20} />

@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
-import { useLibraryStore } from '../store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from '../store/useLibraryStore';
+import { findAlbum } from '../utils/albums';
+import { comparePhotoFilenames, getPhotoFilename } from '../utils/filenameOrder';
 import { useSettingsStore } from '../store/useSettingsStore';
 import {
   RawStatus,
@@ -43,8 +45,6 @@ const parseFocalLength = (val: string | undefined): number => {
   return isNaN(numVal) ? 0 : numVal;
 };
 
-const nameCollator = new Intl.Collator(undefined, { numeric: true });
-
 const EXIF_SORT_KEYS = new Set(['date_taken', 'iso', 'shutter_speed', 'aperture', 'focal_length']);
 const EXIF_QUERY_FIELDS = new Set([
   'iso',
@@ -79,12 +79,12 @@ function computeGroupedLibrary(
   settingsState: any,
   options: { includeBadges: boolean } = { includeBadges: true },
 ): GroupedLibrary {
-  const { imageList, imageRatings, filterCriteria, searchCriteria, sortCriteria } = libraryState;
+  const { imageList, imageRatings, filterCriteria, searchCriteria, sortCriteria, albumPaths } = libraryState;
   const exifByPath: Record<string, Record<string, string>> = libraryState.exifByPath ?? NO_EXIF;
   const { appSettings } = settingsState;
 
   const groupingMode: GroupingMode = appSettings?.grouping ?? 'off';
-  const isGroupingActive = groupingMode !== 'off';
+  const isGroupingActive = groupingMode !== 'off' && sortCriteria.key !== 'album_order';
 
   const matchesFilter = (image: ImageFile): boolean => {
     if (filterCriteria.rating !== 0) {
@@ -249,6 +249,15 @@ function computeGroupedLibrary(
 
   const { key, order } = sortCriteria;
 
+  if (key === 'album_order' && albumPaths) {
+    const positions = new Map<string, number>((albumPaths as string[]).map((path, index) => [path, index]));
+    list.sort((a, b) => {
+      const comparison = (positions.get(a.path) ?? positions.size) - (positions.get(b.path) ?? positions.size);
+      return order === SortDirection.Ascending ? comparison : -comparison;
+    });
+    return { displayList: list, badges: null };
+  }
+
   const getNumericSortValue = (image: ImageFile): number => {
     const exif = exifByPath[image.path];
     switch (key) {
@@ -270,14 +279,10 @@ function computeGroupedLibrary(
   const names = new Map<ImageFile, string>();
   const values = new Map<ImageFile, number>();
   for (const image of list) {
-    names.set(image, image.path.split(/[\\/]/).pop() || image.path);
+    names.set(image, getPhotoFilename(image.path));
     values.set(image, getNumericSortValue(image));
   }
-  const compareNames = (a: ImageFile, b: ImageFile) => {
-    const nameA = names.get(a)!;
-    const nameB = names.get(b)!;
-    return nameCollator.compare(nameA, nameB) || nameA.localeCompare(nameB);
-  };
+  const compareNames = (a: ImageFile, b: ImageFile) => comparePhotoFilenames(names.get(a)!, names.get(b)!);
 
   list.sort((a, b) => {
     let comparison = 0;
@@ -324,8 +329,14 @@ function computeGroupedLibrary(
   return { displayList: list, badges };
 }
 
-export function computeSortedLibrary(libraryState: any, settingsState: any): ImageFile[] {
-  return computeGroupedLibrary(libraryState, settingsState, { includeBadges: false }).displayList;
+export function computeSortedLibrary(
+  libraryState: ReturnType<typeof useLibraryStore.getState>,
+  settingsState: ReturnType<typeof useSettingsStore.getState>,
+): ImageFile[] {
+  const albumPaths = findAlbum(libraryState.albumTree, libraryState.activeAlbumId)?.images;
+  const sortCriteria = getViewSortCriteria(libraryState);
+  return computeGroupedLibrary({ ...libraryState, sortCriteria, albumPaths }, settingsState, { includeBadges: false })
+    .displayList;
 }
 
 export function useSortedLibrary() {
@@ -333,22 +344,23 @@ export function useSortedLibrary() {
   const imageRatings = useLibraryStore((state) => state.imageRatings);
   const filterCriteria = useLibraryStore((state) => state.filterCriteria);
   const searchCriteria = useLibraryStore((state) => state.searchCriteria);
-  const sortCriteria = useLibraryStore((state) => state.sortCriteria);
-  const needsExif = useLibraryStore((state) => usesExif(state.sortCriteria, state.searchCriteria));
+  const sortCriteria = useLibraryStore(getViewSortCriteria);
+  const albumPaths = useLibraryStore((state) => findAlbum(state.albumTree, state.activeAlbumId)?.images);
+  const needsExif = usesExif(sortCriteria, searchCriteria);
   const exifByPath = useLibraryStore((state) => (needsExif ? state.exifByPath : NO_EXIF));
 
   const appSettings = useSettingsStore((state) => state.appSettings);
 
-  const groupingMode: GroupingMode = appSettings?.grouping ?? 'off';
+  const groupingMode: GroupingMode = sortCriteria.key === 'album_order' ? 'off' : (appSettings?.grouping ?? 'off');
   const groupEditedFiles = appSettings?.groupEditedFiles ?? true;
 
   const displayList = useMemo(() => {
     return computeGroupedLibrary(
-      { imageList, imageRatings, filterCriteria, searchCriteria, sortCriteria, exifByPath },
+      { imageList, imageRatings, filterCriteria, searchCriteria, sortCriteria, exifByPath, albumPaths },
       { appSettings },
       { includeBadges: false },
     ).displayList;
-  }, [imageList, sortCriteria, imageRatings, filterCriteria, searchCriteria, appSettings, exifByPath]);
+  }, [imageList, sortCriteria, imageRatings, filterCriteria, searchCriteria, appSettings, exifByPath, albumPaths]);
 
   const badges = useMemo(
     () => (groupingMode !== 'off' ? buildImageGroups(imageList, groupingMode, groupEditedFiles).badges : null),

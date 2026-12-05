@@ -8,6 +8,9 @@ import { MaskContainer } from '../utils/adjustments';
 import { AiJobsStatus, JobKind, JobStatus, useProcessStore } from '../store/useProcessStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useUIStore } from '../store/useUIStore';
+import i18n from 'i18next';
+import { updateAlbums } from './useLibraryActions';
+import { findAlbum } from '../utils/albums';
 import { useLibraryStore } from '../store/useLibraryStore';
 
 const parseAnalyticsPacket = async (buffer: ArrayBuffer) => {
@@ -273,6 +276,29 @@ export function useTauriListeners({
       listen('batch-export-progress', (event: any) => {
         if (isEffectActive) useProcessStore.getState().setExportState({ progress: event.payload });
       }),
+      listen<{ destination: { id?: string; name?: string }; paths: string[] }>(
+        'export-album-outputs',
+        async ({ payload }) => {
+          if (!isEffectActive) return;
+          const { destination, paths } = payload;
+          try {
+            await updateAlbums((tree) => {
+              if (destination.id) {
+                const album = findAlbum(tree, destination.id);
+                if (!album || album.editingSet) throw new Error(i18n.t('editingSets.exportAlbumUnavailable'));
+                album.images = [...new Set([...album.images, ...paths])];
+              } else {
+                const name = destination.name?.trim();
+                if (!name) return false;
+                tree.push({ id: crypto.randomUUID(), type: 'album', name, images: [...new Set(paths)] });
+              }
+              return true;
+            });
+          } catch (err) {
+            toast.error(i18n.t('editingSets.exportAlbumFailed', { error: String(err) }));
+          }
+        },
+      ),
       listen('export-complete', () => {
         if (isEffectActive) useProcessStore.getState().setExportState({ status: Status.Success });
       }),
@@ -305,20 +331,26 @@ export function useTauriListeners({
             progress: { current: event.payload.current, total: event.payload.total },
           });
       }),
-      listen<{ cancelled?: boolean; errors?: string[] } | null>('import-complete', (event) => {
-        if (isEffectActive) {
-          const result = event.payload;
-          useProcessStore.getState().setImportState({
-            status: result?.cancelled ? Status.Cancelled : result?.errors?.length ? Status.Error : Status.Success,
-            errorMessage: result?.errors?.[0] ?? '',
-          });
-          refs.current.refreshAllFolderTrees();
-          const currentPath = useLibraryStore.getState().currentFolderPath;
-          if (currentPath) {
-            refs.current.handleSelectSubfolder(currentPath, false);
+      listen<{ cancelled?: boolean; errors?: string[]; alreadyImported?: number } | null>(
+        'import-complete',
+        (event) => {
+          if (isEffectActive) {
+            const result = event.payload;
+            if (result?.alreadyImported) {
+              toast.info(`Skipped ${result.alreadyImported} already imported file(s), matched by contents.`);
+            }
+            useProcessStore.getState().setImportState({
+              status: result?.cancelled ? Status.Cancelled : result?.errors?.length ? Status.Error : Status.Success,
+              errorMessage: result?.errors?.[0] ?? '',
+            });
+            refs.current.refreshAllFolderTrees();
+            const currentPath = useLibraryStore.getState().currentFolderPath;
+            if (currentPath) {
+              refs.current.handleSelectSubfolder(currentPath, false);
+            }
           }
-        }
-      }),
+        },
+      ),
       listen('import-error', (event: any) => {
         if (isEffectActive)
           useProcessStore.getState().setImportState({

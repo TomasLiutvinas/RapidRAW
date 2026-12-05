@@ -585,27 +585,27 @@ pub async fn update_exif_fields(
         ensure_card_writable(&parse_virtual_path(path).0)?;
     }
     tauri::async_runtime::spawn_blocking(move || {
-        paths.par_iter().for_each(|path| {
+        paths.par_iter().try_for_each(|path| {
             let original_path = Path::new(&path);
             let primary_path = crate::exif_processing::get_primary_sidecar_path(original_path);
 
-            let _ =
-                crate::exif_processing::update_sidecar(&primary_path, original_path, |metadata| {
-                    crate::exif_processing::fill_missing_exif(metadata, original_path);
-                    let exif_data = metadata.exif.get_or_insert_default();
+            crate::exif_processing::update_sidecar(&primary_path, original_path, |metadata| {
+                crate::exif_processing::fill_missing_exif(metadata, original_path);
+                let exif_data = metadata.exif.get_or_insert_default();
 
-                    for (k, v) in &updates {
-                        let trimmed = v.trim();
-                        if trimmed.is_empty() {
-                            exif_data.remove(k);
-                        } else {
-                            exif_data.insert(k.clone(), trimmed.to_string());
-                        }
+                for (k, v) in &updates {
+                    let trimmed = v.trim();
+                    if trimmed.is_empty() {
+                        exif_data.remove(k);
+                    } else {
+                        exif_data.insert(k.clone(), trimmed.to_string());
                     }
-                });
+                }
+            })
+            .map_err(|error| format!("{}: {error}", original_path.display()))?;
             crate::lens_correction::forget_lens_profiles(path);
-        });
-        Ok(())
+            Ok(())
+        })
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?
@@ -888,6 +888,36 @@ pub async fn list_images_recursive(
     .map_err(|e| format!("Task failed: {}", e))?
 }
 
+#[tauri::command]
+pub async fn collect_album_files(
+    paths: Vec<String>,
+    include_subfolders: bool,
+) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut images = Vec::new();
+        for path in paths {
+            let path = PathBuf::from(path);
+            if path.is_dir() {
+                let max_depth = if include_subfolders { usize::MAX } else { 1 };
+                for entry in WalkDir::new(path).min_depth(1).max_depth(max_depth) {
+                    let entry = entry.map_err(|error| error.to_string())?;
+                    let path = entry.path();
+                    if path.is_file() && is_supported_image_file(&path) {
+                        images.push(path.to_string_lossy().into_owned());
+                    }
+                }
+            } else if path.is_file() && is_supported_image_file(&path) {
+                images.push(path.to_string_lossy().into_owned());
+            }
+        }
+        images.sort();
+        images.dedup();
+        Ok(images)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AlbumItem {
@@ -896,6 +926,8 @@ pub enum AlbumItem {
         name: String,
         icon: Option<String>,
         images: Vec<String>,
+        #[serde(default, rename = "editingSet", skip_serializing_if = "Option::is_none")]
+        editing_set: Option<bool>,
     },
     Group {
         id: String,
@@ -1156,11 +1188,26 @@ fn has_subdirs(path: &Path) -> bool {
     false
 }
 
+fn matches_folder_image_count(path: &Path, folder_marks: &HashMap<String, String>) -> bool {
+    if !is_supported_image_file(path) {
+        return false;
+    }
+    let mark = folder_marks
+        .iter()
+        .filter(|(folder, mark)| {
+            (mark.as_str() == "raw" || mark.as_str() == "exported") && path.starts_with(folder)
+        })
+        .max_by_key(|(folder, _)| Path::new(folder).components().count())
+        .map(|(_, mark)| mark.as_str());
+    mark != Some("raw") || is_raw_file(path)
+}
+
 fn scan_dir_lazy(
     path: &Path,
     expanded_folders: &HashSet<&str>,
     show_image_counts: bool,
     prefetch_one_level: bool,
+    folder_marks: &HashMap<String, String>,
 ) -> Result<(Vec<FolderNode>, usize), std::io::Error> {
     let entries = match std::fs::read_dir(path) {
         Ok(entries) => entries,
@@ -1186,7 +1233,7 @@ fn scan_dir_lazy(
             subdirs.push(entry);
         } else if show_image_counts
             && file_type.is_file()
-            && crate::formats::is_supported_image_file(&file_name)
+            && matches_folder_image_count(&entry.path(), folder_marks)
         {
             current_dir_image_count += 1;
         }
@@ -1217,6 +1264,7 @@ fn scan_dir_lazy(
                     expanded_folders,
                     show_image_counts,
                     next_prefetch,
+                    folder_marks,
                 ) {
                     Ok(result) => result,
                     Err(e) => return Some(Err(e)),
@@ -1225,10 +1273,14 @@ fn scan_dir_lazy(
                 let count = if show_image_counts {
                     WalkDir::new(&current_path)
                         .into_iter()
+                        .filter_entry(|entry| {
+                            entry.depth() == 0
+                                || !entry.file_name().to_string_lossy().starts_with('.')
+                        })
                         .filter_map(Result::ok)
                         .filter(|e| {
                             e.file_type().is_file()
-                                && crate::formats::is_supported_image_file(e.file_name())
+                                && matches_folder_image_count(e.path(), folder_marks)
                         })
                         .count()
                 } else {
@@ -1267,6 +1319,7 @@ fn get_folder_tree_sync(
     path: String,
     expanded_folders: Vec<String>,
     show_image_counts: bool,
+    folder_marks: &HashMap<String, String>,
 ) -> Result<FolderNode, String> {
     let root_path = Path::new(&path);
     if !root_path.is_dir() {
@@ -1293,8 +1346,14 @@ fn get_folder_tree_sync(
 
     let expanded_set: HashSet<&str> = expanded_folders.iter().map(|s| s.as_str()).collect();
 
-    let (children, own_count) = scan_dir_lazy(root_path, &expanded_set, show_image_counts, true)
-        .map_err(|e| e.to_string())?;
+    let (children, own_count) = scan_dir_lazy(
+        root_path,
+        &expanded_set,
+        show_image_counts,
+        true,
+        folder_marks,
+    )
+    .map_err(|e| e.to_string())?;
 
     let children_sum: usize = children.iter().map(|c| c.image_count).sum();
     let has_subdirs = children.iter().any(|c| c.is_dir);
@@ -1327,6 +1386,7 @@ fn get_folder_tree_sync(
 pub async fn get_folder_children(
     path: String,
     show_image_counts: bool,
+    app_handle: AppHandle,
 ) -> Result<Vec<FolderNode>, String> {
     match tauri::async_runtime::spawn_blocking(move || {
         let root_path = Path::new(&path);
@@ -1334,8 +1394,18 @@ pub async fn get_folder_children(
             return Err(format!("Directory does not exist: {}", path));
         }
         let empty_set = HashSet::new();
-        let (children, _) = scan_dir_lazy(root_path, &empty_set, show_image_counts, false)
-            .map_err(|e| e.to_string())?;
+        let folder_marks = load_settings(app_handle)
+            .unwrap_or_default()
+            .folder_marks
+            .unwrap_or_default();
+        let (children, _) = scan_dir_lazy(
+            root_path,
+            &empty_set,
+            show_image_counts,
+            false,
+            &folder_marks,
+        )
+        .map_err(|e| e.to_string())?;
 
         Ok(children)
     })
@@ -1352,9 +1422,14 @@ pub async fn get_folder_tree(
     path: String,
     expanded_folders: Vec<String>,
     show_image_counts: bool,
+    app_handle: AppHandle,
 ) -> Result<FolderNode, String> {
     match tauri::async_runtime::spawn_blocking(move || {
-        get_folder_tree_sync(path, expanded_folders, show_image_counts)
+        let folder_marks = load_settings(app_handle)
+            .unwrap_or_default()
+            .folder_marks
+            .unwrap_or_default();
+        get_folder_tree_sync(path, expanded_folders, show_image_counts, &folder_marks)
     })
     .await
     {
@@ -1369,12 +1444,22 @@ pub async fn get_pinned_folder_trees(
     paths: Vec<String>,
     expanded_folders: Vec<String>,
     show_image_counts: bool,
+    app_handle: AppHandle,
 ) -> Result<Vec<FolderNode>, String> {
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let folder_marks = load_settings(app_handle)
+            .unwrap_or_default()
+            .folder_marks
+            .unwrap_or_default();
         let results: Vec<Result<FolderNode, String>> = paths
             .par_iter()
             .map(|path| {
-                get_folder_tree_sync(path.clone(), expanded_folders.clone(), show_image_counts)
+                get_folder_tree_sync(
+                    path.clone(),
+                    expanded_folders.clone(),
+                    show_image_counts,
+                    &folder_marks,
+                )
             })
             .collect();
 
@@ -4079,6 +4164,29 @@ pub async fn import_files(
     let _ = app_handle.emit("import-start", serde_json::json!({ "total": total_files }));
 
     tauri::async_runtime::spawn_blocking(move || {
+        let _import_guard = crate::import_dedup::IMPORT_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let destination_path = Path::new(&destination_folder);
+        let library_settings = load_settings(app_handle.clone()).unwrap_or_default();
+        let duplicate_root = library_settings
+            .root_folders
+            .iter()
+            .map(Path::new)
+            .filter(|root| destination_path.starts_with(root))
+            .min_by_key(|root| root.components().count())
+            .unwrap_or(destination_path);
+        let mut content_index = match crate::import_dedup::ContentIndex::new(duplicate_root) {
+            Ok(index) => index,
+            Err(error) => {
+                let _ = app_handle.emit("import-error", &error);
+                let _ =
+                    app_handle.emit("import-complete", serde_json::json!({ "errors": [error] }));
+                return;
+            }
+        };
+        let mut skipped_duplicates = 0usize;
+        let mut errors = Vec::new();
         for (i, source_path_str) in source_paths.iter().enumerate() {
             let _ = app_handle.emit(
                 "import-progress",
@@ -4090,6 +4198,10 @@ pub async fn import_files(
                 if is_android_content_uri(source_path_str) {
                     let resolved_name = resolve_android_content_uri_name(source_path_str)?;
                     let source_bytes = read_android_content_uri(source_path_str)?;
+                    if content_index.find_bytes(&source_bytes)?.is_some() {
+                        skipped_duplicates += 1;
+                        return Ok(());
+                    }
                     let source_name_path = Path::new(&resolved_name);
                     let file_date = exif_processing::get_creation_date_from_bytes(
                         &resolved_name,
@@ -4132,6 +4244,7 @@ pub async fn import_files(
                     }
 
                     fs::write(&dest_file_path, source_bytes).map_err(|e| e.to_string())?;
+                    content_index.add(&dest_file_path)?;
 
                     if settings.delete_after_import {
                         log::info!(
@@ -4146,6 +4259,15 @@ pub async fn import_files(
                 let (source_path, source_sidecar) = parse_virtual_path(source_path_str);
                 if !source_path.exists() {
                     return Err(format!("Source file not found: {}", source_path_str));
+                }
+                if let Some(existing) = content_index.find(&source_path)? {
+                    log::info!(
+                        "Skipped duplicate import {} (identical to {})",
+                        source_path.display(),
+                        existing.display()
+                    );
+                    skipped_duplicates += 1;
+                    return Ok(());
                 }
 
                 let file_date = exif_processing::get_creation_date_from_path(&source_path);
@@ -4186,6 +4308,7 @@ pub async fn import_files(
                 }
 
                 fs::copy(&source_path, &dest_file_path).map_err(|e| e.to_string())?;
+                content_index.add(&dest_file_path)?;
                 if source_sidecar.exists()
                     && let Some(dest_str) = dest_file_path.to_str()
                 {
@@ -4250,6 +4373,7 @@ pub async fn import_files(
             })();
 
             if let Err(e) = import_result {
+                errors.push(e.clone());
                 eprintln!("Failed to import {}: {}", source_path_str, e);
                 let _ = app_handle.emit("import-error", e);
                 continue;
@@ -4260,7 +4384,10 @@ pub async fn import_files(
             "import-progress",
             serde_json::json!({ "current": total_files, "total": total_files, "path": "" }),
         );
-        let _ = app_handle.emit("import-complete", ());
+        let _ = app_handle.emit(
+            "import-complete",
+            serde_json::json!({ "alreadyImported": skipped_duplicates, "errors": errors }),
+        );
     });
 
     Ok(())
@@ -4466,6 +4593,69 @@ fn add_existing_sidecar_operation(
     }
 }
 
+fn rename_order_file(from: &Path, to: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => {
+            return Err(format!(
+                "A file with the name {} already exists.",
+                to.display()
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Could not check {}: {error}", to.display())),
+    }
+    fs::rename(from, to).map_err(|error| {
+        format!(
+            "Failed to rename {} to {}: {error}",
+            from.display(),
+            to.display()
+        )
+    })
+}
+
+fn apply_filename_order_renames(operations: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let uuid = Uuid::new_v4();
+    let staged: Vec<_> = operations
+        .iter()
+        .enumerate()
+        .map(|(index, (old, new))| {
+            let temporary = old.with_file_name(format!(".rapidraw-reorder-{uuid}-{index}.tmp"));
+            (old, temporary, new)
+        })
+        .collect();
+
+    let mut prepared = 0;
+    let mut committed = 0;
+    let result: Result<(), String> = (|| {
+        for (old, temporary, _) in &staged {
+            rename_order_file(old, temporary)?;
+            prepared += 1;
+        }
+        for (_, temporary, new) in &staged {
+            rename_order_file(temporary, new)?;
+            committed += 1;
+        }
+        Ok(())
+    })();
+
+    if let Err(mut error) = result {
+        for (_, temporary, new) in staged[..committed].iter().rev() {
+            if let Err(rollback) = rename_order_file(new, temporary) {
+                error.push_str(&format!("\nCould not undo rename: {rollback}"));
+            }
+        }
+        for (old, temporary, _) in staged[..prepared].iter().rev() {
+            if let Err(rollback) = rename_order_file(temporary, old) {
+                error.push_str(&format!(
+                    "\nCould not restore original filename: {rollback}"
+                ));
+            }
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn reorder_files_by_name(
     ordered_paths: Vec<String>,
@@ -4495,7 +4685,7 @@ pub fn reorder_files_by_name(
         }
 
         let original_path = PathBuf::from(path_str);
-        if !original_path.exists() {
+        if !original_path.is_file() {
             return Err(format!("File not found: {}", path_str));
         }
         if !is_supported_image_file(&original_path) {
@@ -4535,6 +4725,32 @@ pub fn reorder_files_by_name(
     }
 
     let mut operations = image_operations.clone();
+    let mut sidecars_by_image = HashMap::<String, Vec<(PathBuf, String)>>::new();
+    let mut images_by_stem = HashMap::<String, usize>::new();
+    let mut xmp_by_stem = HashMap::<String, Vec<PathBuf>>::new();
+    if let Some(parent) = shared_parent {
+        for entry in fs::read_dir(parent).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some((source, _)) = parse_sidecar_name(&name) {
+                sidecars_by_image
+                    .entry(source.to_string())
+                    .or_default()
+                    .push((path, name));
+            } else if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+                if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("xmp"))
+                {
+                    xmp_by_stem.entry(stem.to_string()).or_default().push(path);
+                } else if is_supported_image_file(&path) {
+                    *images_by_stem.entry(stem.to_lowercase()).or_default() += 1;
+                }
+            }
+        }
+    }
+
     for (original_path, new_path) in &image_operations {
         let parent = original_path
             .parent()
@@ -4542,21 +4758,13 @@ pub fn reorder_files_by_name(
         let original_filename = original_path.file_name().unwrap().to_string_lossy();
         let new_filename = new_path.file_name().unwrap().to_string_lossy();
 
-        if let Ok(entries) = fs::read_dir(parent) {
-            for entry in entries.filter_map(Result::ok) {
-                let entry_path = entry.path();
-                let entry_filename = entry.file_name().to_string_lossy().to_string();
-                if entry_filename.starts_with(&format!("{}.", original_filename))
-                    && entry_filename.ends_with(".rrdata")
-                {
-                    let new_sidecar_filename =
-                        entry_filename.replacen(&*original_filename, &new_filename, 1);
-                    operations.push((entry_path, parent.join(new_sidecar_filename)));
-                } else if entry_filename == format!("{}.rrdata", original_filename) {
-                    let mut new_sidecar_name = new_path.file_name().unwrap().to_os_string();
-                    new_sidecar_name.push(".rrdata");
-                    operations.push((entry_path, new_path.with_file_name(new_sidecar_name)));
-                }
+        if let Some(sidecars) = sidecars_by_image.get(original_filename.as_ref()) {
+            for (entry_path, entry_filename) in sidecars {
+                let new_sidecar_filename = format!(
+                    "{new_filename}{}",
+                    &entry_filename[original_filename.len()..]
+                );
+                operations.push((entry_path.clone(), parent.join(new_sidecar_filename)));
             }
         }
 
@@ -4570,18 +4778,27 @@ pub fn reorder_files_by_name(
             new_path.with_file_name(new_rrexif_name),
         );
 
-        if let (Some(old_stem), Some(new_stem)) = (original_path.file_stem(), new_path.file_stem())
+        if let (Some(old_stem), Some(new_stem)) = (
+            original_path.file_stem().and_then(|stem| stem.to_str()),
+            new_path.file_stem().and_then(|stem| stem.to_str()),
+        ) && let Some(sidecars) = xmp_by_stem.get(old_stem)
         {
-            add_existing_sidecar_operation(
-                &mut operations,
-                original_path.with_file_name(format!("{}.xmp", old_stem.to_string_lossy())),
-                new_path.with_file_name(format!("{}.xmp", new_stem.to_string_lossy())),
-            );
-            add_existing_sidecar_operation(
-                &mut operations,
-                original_path.with_file_name(format!("{}.XMP", old_stem.to_string_lossy())),
-                new_path.with_file_name(format!("{}.XMP", new_stem.to_string_lossy())),
-            );
+            for old_xmp in sidecars {
+                let extension = old_xmp.extension().unwrap().to_string_lossy();
+                let new_xmp = new_path.with_file_name(format!("{new_stem}.{extension}"));
+                if images_by_stem
+                    .get(&old_stem.to_lowercase())
+                    .copied()
+                    .unwrap_or(0)
+                    > 1
+                {
+                    return Err(format!(
+                        "Multiple images share the XMP sidecar {}.",
+                        old_xmp.display()
+                    ));
+                }
+                add_existing_sidecar_operation(&mut operations, old_xmp.clone(), new_xmp);
+            }
         }
     }
 
@@ -4591,7 +4808,7 @@ pub fn reorder_files_by_name(
         if !target_set.insert(new_path.clone()) {
             return Err(format!("Duplicate target filename: {}", new_path.display()));
         }
-        if new_path.exists() && !source_set.contains(new_path) {
+        if fs::symlink_metadata(new_path).is_ok() && !source_set.contains(new_path) {
             return Err(format!(
                 "A file with the name {} already exists.",
                 new_path.display()
@@ -4599,32 +4816,7 @@ pub fn reorder_files_by_name(
         }
     }
 
-    let uuid = Uuid::new_v4();
-    let mut temp_operations: Vec<(PathBuf, PathBuf, PathBuf)> =
-        Vec::with_capacity(operations.len());
-    for (index, (old_path, new_path)) in operations.iter().enumerate() {
-        let temp_path =
-            old_path.with_file_name(format!(".rapidraw-reorder-{}-{}.tmp", uuid, index));
-        fs::rename(old_path, &temp_path)
-            .map_err(|e| format!("Failed to prepare rename {}: {}", old_path.display(), e))?;
-        temp_operations.push((temp_path, old_path.clone(), new_path.clone()));
-    }
-
-    for (temp_path, old_path, new_path) in &temp_operations {
-        fs::rename(temp_path, new_path).map_err(|e| {
-            for (rollback_temp, rollback_old, _) in &temp_operations {
-                if rollback_temp.exists() {
-                    let _ = fs::rename(rollback_temp, rollback_old);
-                }
-            }
-            format!(
-                "Failed to rename {} to {}: {}",
-                old_path.display(),
-                new_path.display(),
-                e
-            )
-        })?;
-    }
+    apply_filename_order_renames(&operations)?;
 
     let renames: HashMap<String, String> = image_operations
         .into_iter()
@@ -4975,6 +5167,137 @@ pub fn sync_metadata_to_xmp(
 #[cfg(test)]
 mod fork_integration_tests {
     use super::*;
+
+    #[test]
+    fn filename_order_renames_can_swap_destinations() {
+        let fixture = tempfile::tempdir().unwrap();
+        let first = fixture.path().join("first.jpg");
+        let second = fixture.path().join("second.jpg");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+
+        apply_filename_order_renames(&[
+            (first.clone(), second.clone()),
+            (second.clone(), first.clone()),
+        ])
+        .unwrap();
+
+        assert_eq!(fs::read(first).unwrap(), b"second");
+        assert_eq!(fs::read(second).unwrap(), b"first");
+    }
+
+    #[test]
+    fn filename_order_renames_restore_files_after_commit_failure() {
+        let fixture = tempfile::tempdir().unwrap();
+        let first = fixture.path().join("first.jpg");
+        let second = fixture.path().join("second.jpg");
+        let conflict = fixture.path().join("reserved.jpg");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+        fs::write(&conflict, b"reserved").unwrap();
+
+        assert!(
+            apply_filename_order_renames(&[
+                (first.clone(), second.clone()),
+                (second.clone(), conflict.clone())
+            ])
+            .is_err()
+        );
+
+        assert_eq!(fs::read(first).unwrap(), b"first");
+        assert_eq!(fs::read(second).unwrap(), b"second");
+        assert_eq!(fs::read(conflict).unwrap(), b"reserved");
+        assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn filename_order_renames_restore_files_after_staging_failure() {
+        let fixture = tempfile::tempdir().unwrap();
+        let first = fixture.path().join("first.jpg");
+        let second = fixture.path().join("missing.jpg");
+        let target = fixture.path().join("target.jpg");
+        fs::write(&first, b"first").unwrap();
+
+        assert!(
+            apply_filename_order_renames(&[(first.clone(), second.clone()), (second, target)])
+                .is_err()
+        );
+
+        assert_eq!(fs::read(first).unwrap(), b"first");
+        assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn folder_counts_respect_raw_marks_overrides_and_expansion() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("Camera");
+        let day = root.join("2025/2025-01-10");
+        let exports = root.join("2025/exports");
+        fs::create_dir_all(&day).unwrap();
+        fs::create_dir_all(&exports).unwrap();
+        for name in [
+            "IMG_9552.CR3",
+            "IMG_9553.CR3",
+            "IMG_9554.CR3",
+            "IMG_9552.JPG",
+            "IMG_9553.JPG",
+            "IMG_9552.CR3.rrdata",
+        ] {
+            fs::write(day.join(name), b"fixture").unwrap();
+        }
+        fs::write(exports.join("edited.jpg"), b"fixture").unwrap();
+        fs::create_dir_all(day.join(".hidden")).unwrap();
+        fs::write(day.join(".hidden/ignored.CR3"), b"fixture").unwrap();
+        let marks = HashMap::from([
+            (root.to_string_lossy().into_owned(), "raw".into()),
+            (exports.to_string_lossy().into_owned(), "exported".into()),
+        ]);
+        for expanded in [
+            vec![],
+            vec![
+                root.join("2025").to_string_lossy().into_owned(),
+                day.to_string_lossy().into_owned(),
+            ],
+        ] {
+            let tree =
+                get_folder_tree_sync(root.to_string_lossy().into_owned(), expanded, true, &marks)
+                    .unwrap();
+            assert_eq!(tree.image_count, 4); // Three RAW photos plus the explicitly exported JPEG.
+        }
+        let day_tree =
+            get_folder_tree_sync(day.to_string_lossy().into_owned(), vec![], true, &marks).unwrap();
+        assert_eq!(day_tree.image_count, 3);
+        let unmarked = get_folder_tree_sync(
+            day.to_string_lossy().into_owned(),
+            vec![],
+            true,
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(unmarked.image_count, 5);
+    }
+
+    #[test]
+    fn folder_counts_rescan_files_after_removal() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().to_string_lossy().into_owned();
+        fs::write(fixture.path().join("first.CR3"), b"one").unwrap();
+        fs::write(fixture.path().join("duplicate.CR3"), b"one").unwrap();
+        let marks = HashMap::new();
+        assert_eq!(
+            get_folder_tree_sync(path.clone(), vec![], true, &marks)
+                .unwrap()
+                .image_count,
+            2
+        );
+        fs::remove_file(fixture.path().join("duplicate.CR3")).unwrap();
+        assert_eq!(
+            get_folder_tree_sync(path, vec![], true, &marks)
+                .unwrap()
+                .image_count,
+            1
+        );
+    }
 
     #[test]
     fn card_mode_blocks_metadata_and_cleanup_but_allows_copy_out() {

@@ -40,6 +40,7 @@ interface LibraryViewProps {
   handleNavigateToFolder: (path: string) => void;
   handleImportClick: (path: string) => void;
   handleLibraryRefresh: () => Promise<void>;
+  handleSavePhotoOrder: (paths: string[]) => Promise<void>;
   handleCopyAdjustments: () => void;
   handlePasteAdjustments: () => void;
   handleResetAdjustments: () => void;
@@ -71,6 +72,7 @@ export default function LibraryView({
   handleNavigateToFolder,
   handleImportClick,
   handleLibraryRefresh,
+  handleSavePhotoOrder,
   handleCopyAdjustments,
   handlePasteAdjustments,
   handleResetAdjustments,
@@ -170,6 +172,7 @@ export default function LibraryView({
             onImageDoubleClick={handleImageSelect}
             onImportClick={handleMainLibraryImportClick}
             onLibraryRefresh={handleLibraryRefresh}
+            onSavePhotoOrder={handleSavePhotoOrder}
             onOpenFolder={handleOpenFolder}
             onBrowseCard={handleBrowseCard}
             cardBrowseRoot={cardBrowseRoot}

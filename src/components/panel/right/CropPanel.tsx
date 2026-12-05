@@ -124,7 +124,7 @@ export default function CropPanel() {
   const [localRotation, setLocalRotation] = useState<number | null>(null);
   const localRotationRef = useRef<number | null>(null);
 
-  const lensMode = adjustments.lensCorrectionMode || 'manual';
+  const lensMode = adjustments.lensCorrectionMode || INITIAL_ADJUSTMENTS.lensCorrectionMode;
 
   const [modeBubbleStyle, setModeBubbleStyle] = useState({});
   const isModeInitialAnimation = useRef(true);
@@ -763,7 +763,7 @@ export default function CropPanel() {
         </button>
       </div>
 
-      <div className="grow overflow-y-auto p-3 space-y-6 custom-scrollbar">
+      <div className="grow overflow-y-auto p-3 pr-6 space-y-6 custom-scrollbar">
         {selectedImage ? (
           <>
             <div className="space-y-4">

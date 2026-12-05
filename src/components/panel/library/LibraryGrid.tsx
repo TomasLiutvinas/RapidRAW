@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useDndContext } from '@dnd-kit/core';
 import { List, useListCallbackRef } from 'react-window';
 import { ChevronUp, ChevronDown } from 'lucide-react';
 import debounce from 'lodash.debounce';
 import { useTranslation } from 'react-i18next';
 import { Row } from './LibraryItems';
 import { useShallow } from 'zustand/react/shallow';
-import { useLibraryStore } from '../../../store/useLibraryStore';
+import { getViewSortCriteria, useLibraryStore } from '../../../store/useLibraryStore';
 import {
   LibraryViewMode,
   SortDirection,
@@ -219,6 +220,26 @@ export function buildJustifiedRows(
   return rows;
 }
 
+function PhotoOrderScrollSync({ element }: { element: HTMLElement | null }) {
+  const { measureDroppableContainers } = useDndContext();
+  const dragging = useLibraryStore((state) => state.photoOrderDrag !== null);
+  useEffect(() => {
+    if (!element || !dragging) return;
+    let frame = 0;
+    const handleScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => measureDroppableContainers([]));
+    };
+    element.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      element.removeEventListener('scroll', handleScroll);
+      cancelAnimationFrame(frame);
+    };
+  }, [dragging, element, measureDroppableContainers]);
+
+  return null;
+}
+
 export default function LibraryGrid(props: any) {
   const {
     imageList,
@@ -237,13 +258,14 @@ export default function LibraryGrid(props: any) {
     thumbnailSizeOptions,
     onThumbnailSizeChange,
     groupBadgeInfo,
+    sequencePositions,
   } = props;
   const { listColumnWidths, setLibrary, sortCriteria, setSortCriteria } = useLibraryStore(
     useShallow((state) => ({
       listColumnWidths: state.listColumnWidths,
       setLibrary: state.setLibrary,
-      sortCriteria: state.sortCriteria,
-      setSortCriteria: state.setSortCriteria,
+      sortCriteria: getViewSortCriteria(state),
+      setSortCriteria: state.setViewSortCriteria,
     })),
   );
 
@@ -670,6 +692,7 @@ export default function LibraryGrid(props: any) {
       queueThumbnailRequest,
       onToggleRecursiveFolder: handleToggleRecursiveFolder,
       groupBadgeInfo,
+      sequencePositions,
       onAspectRatioLoaded: handleAspectRatioLoaded,
       selectionModeActive: props.selectionModeActive,
     };
@@ -689,6 +712,7 @@ export default function LibraryGrid(props: any) {
     queueThumbnailRequest,
     handleToggleRecursiveFolder,
     groupBadgeInfo,
+    sequencePositions,
     handleAspectRatioLoaded,
   ]);
 
@@ -737,6 +761,7 @@ export default function LibraryGrid(props: any) {
         <div style={{ height: gridData.isListView ? gridSize.height - 36 : gridSize.height, width: gridSize.width }}>
           <List
             listRef={setListHandle}
+            data-photo-order-scroll=""
             rowCount={gridData.rows.length}
             rowHeight={getItemSize}
             onScroll={(e: React.UIEvent<HTMLElement>) => handleScroll(e.currentTarget.scrollTop)}
@@ -744,6 +769,7 @@ export default function LibraryGrid(props: any) {
             rowComponent={Row}
             rowProps={memoizedRowProps}
           />
+          <PhotoOrderScrollSync element={listHandle?.element ?? null} />
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { findAlbum } from '../../../utils/albums';
+import { findAlbum, getFinishedAlbumOptions } from '../../../utils/albums';
 import { useLibraryStore } from '../../../store/useLibraryStore';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { save, open } from '@tauri-apps/plugin-dialog';
@@ -412,6 +412,11 @@ export default function ExportPanel({
   const albumExportId = useUIStore((state) => state.albumExportId);
   const albumTree = useLibraryStore((state) => state.albumTree);
   const exportAlbum = findAlbum(albumTree, albumExportId);
+  const [destinationAlbum, setDestinationAlbum] = useState('');
+  const [newAlbumName, setNewAlbumName] = useState('');
+  const albumOptions = useMemo(() => getFinishedAlbumOptions(albumTree), [albumTree]);
+  const canAddToAlbum =
+    exportAlbum?.editingSet === true && !isAndroid && destination !== 'immich' && fileFormat !== FileFormats.Cube;
   const pathsToExport = useMemo(() => {
     if (exportAlbum) return [...new Set(exportAlbum.images)];
     return isLibraryContext
@@ -713,6 +718,12 @@ export default function ExportPanel({
           exportSettings,
           outputFormat: selectedFormat.extensions[0],
           currentEditPath: selectedImage?.path || null,
+          albumDestination:
+            canAddToAlbum && destinationAlbum
+              ? destinationAlbum === 'new'
+                ? { name: newAlbumName.trim() }
+                : { id: destinationAlbum }
+              : null,
           currentEditAdjustments: adjustmentsRef.current || null,
         });
       }
@@ -739,7 +750,15 @@ export default function ExportPanel({
     }
   };
 
-  const canExport = numImages > 0 && isPadValid && isBorderValid;
+  const canExport =
+    numImages > 0 &&
+    isPadValid &&
+    isBorderValid &&
+    (!canAddToAlbum ||
+      !destinationAlbum ||
+      (destinationAlbum === 'new'
+        ? !!newAlbumName.trim()
+        : albumOptions.some((album) => album.value === destinationAlbum)));
   const isLut = fileFormat === FileFormats.Cube;
   const itemLabel = isLut ? t('export.labels.lut') : t('export.labels.image');
   const itemLabelPlural = isLut ? t('export.labels.lut_plural') : t('export.labels.image_plural');
@@ -840,6 +859,32 @@ export default function ExportPanel({
                 />
 
                 {destination === 'immich' && <ImmichExportOptions disabled={isExporting} />}
+                {canAddToAlbum && (
+                  <div className="space-y-2">
+                    <Text variant={TextVariants.label}>{t('editingSets.addExportedPhotos')}</Text>
+                    <Dropdown
+                      options={[
+                        { label: t('editingSets.noExportAlbum'), value: '' },
+                        { label: t('contextMenus.albums.newAlbum'), value: 'new' },
+                        ...albumOptions,
+                      ]}
+                      value={destinationAlbum}
+                      onChange={setDestinationAlbum}
+                      disabled={isExporting}
+                      className="w-full"
+                    />
+                    {destinationAlbum === 'new' && (
+                      <input
+                        className="w-full rounded-md bg-surface p-2 text-sm"
+                        aria-label={t('editingSets.exportAlbumName')}
+                        placeholder={t('editingSets.exportAlbumName')}
+                        value={newAlbumName}
+                        onChange={(event) => setNewAlbumName(event.target.value)}
+                        disabled={isExporting}
+                      />
+                    )}
+                  </div>
+                )}
 
                 {destination === 'originalFolder' && (
                   <div className="flex items-center gap-3 pl-2 border-l-2 border-surface">
@@ -881,6 +926,11 @@ export default function ExportPanel({
                     </button>
                   ))}
                 </div>
+                {exportAlbum && destination !== 'immich' && (
+                  <p className="text-xs text-text-secondary">
+                    {t('albumOrder.exportHint', { token: '{sequence}' })}
+                  </p>
+                )}
               </Section>
             )}
 

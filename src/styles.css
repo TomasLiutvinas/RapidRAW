@@ -380,18 +380,13 @@
     border-left-width: 0;
     border-top-width: 1px;
   }
+}
 
-  .library-view-options-menu {
-    position: fixed;
-    top: 5rem;
-    left: 1rem;
-    right: 1rem;
-    width: auto;
-    max-height: calc(100dvh - 6rem);
-    overflow-y: auto;
-    transform-origin: top right;
-  }
+.library-view-options-menu {
+  container-type: inline-size;
+}
 
+@container (width < 640px) {
   .library-view-options-content {
     flex-direction: column;
   }
@@ -437,6 +432,18 @@
     hsl(var(--cg-hue), var(--cg-sat), 50%) 50%,
     hsl(var(--cg-hue), var(--cg-sat), 100%) 100%
   ) !important;
+}
+
+.compact-adjustments .adjustment-slider {
+  margin-bottom: 0.25rem;
+}
+
+.compact-adjustments .slider-label-row {
+  margin-bottom: 0;
+}
+
+.compact-adjustments .slider-track-row {
+  height: 1rem;
 }
 
 @layer utilities {

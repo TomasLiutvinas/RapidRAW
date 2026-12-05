@@ -22,6 +22,7 @@ import {
   isCropWithinBounds,
   calculateStraightenAngle,
   calculateAutoCropForRotation,
+  clampCropPosition,
   fitCropTowards,
   moveCropInsideBounds,
   zoomCrop,
@@ -947,7 +948,7 @@ export default function Editor({ onBackToLibrary, onContextMenu, onImageSelect, 
 
       if (isCtrlPressedRef.current && selectedImage) {
         const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-        const scaleFactor = delta > 0 ? 1.05 : 0.95;
+        const scaleFactor = Math.exp(Math.sign(delta) * 0.01);
         const orientationSteps = adjustments.orientationSteps || 0;
         const { width: W, height: H } = getOrientedDimensions(
           selectedImage.width,
@@ -2378,43 +2379,16 @@ export default function Editor({ onBackToLibrary, onContextMenu, onImageSelect, 
       const newH = percentCrop.height;
 
       if (Math.abs(newW - oldW) < 1e-3 && Math.abs(newH - oldH) < 1e-3) {
-        let finalCrop = { ...lastValid };
-
-        const applyAxis = (axis: 'X' | 'Y') => {
-          let low = 0,
-            high = 1;
-          let bestValid = { ...finalCrop };
-
-          for (let i = 0; i < 15; i++) {
-            const mid = (low + high) / 2;
-            const testCrop = { ...finalCrop };
-
-            if (axis === 'X') {
-              testCrop.x = finalCrop.x + (percentCrop.x - lastValid.x) * mid;
-            } else {
-              testCrop.y = finalCrop.y + (percentCrop.y - lastValid.y) * mid;
-            }
-
-            if (checkCropValid(toPixel(testCrop), W, H, rotation)) {
-              bestValid = { ...testCrop };
-              low = mid;
-            } else {
-              high = mid;
-            }
-          }
-          finalCrop = bestValid;
+        // Pure move: project onto the feasible region so the crop slides along
+        // angled rotation edges instead of sticking when one axis alone is blocked.
+        const clampedPx = clampCropPosition(toPixel(lastValid), toPixel(percentCrop), W, H, rotation);
+        const finalCrop: PercentCrop = {
+          unit: '%',
+          x: (clampedPx.x / W) * 100,
+          y: (clampedPx.y / H) * 100,
+          width: lastValid.width,
+          height: lastValid.height,
         };
-
-        const dx = Math.abs(percentCrop.x - lastValid.x);
-        const dy = Math.abs(percentCrop.y - lastValid.y);
-
-        if (dx > dy) {
-          applyAxis('X');
-          applyAxis('Y');
-        } else {
-          applyAxis('Y');
-          applyAxis('X');
-        }
 
         return publish(finalCrop);
       }

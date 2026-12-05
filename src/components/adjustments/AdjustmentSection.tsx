@@ -36,7 +36,9 @@ export default function AdjustmentSection({
 
   return (
     <ToolVisibilityContext.Provider value={contextValue}>
-      <SectionComponent {...sectionProps} />
+      <div className={sectionName === 'curves' ? undefined : 'compact-adjustments'}>
+        <SectionComponent {...sectionProps} />
+      </div>
     </ToolVisibilityContext.Provider>
   );
 }

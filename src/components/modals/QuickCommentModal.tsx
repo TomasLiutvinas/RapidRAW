@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ChevronLeft, ChevronRight, MessageSquare, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +13,7 @@ import { Invokes } from '../ui/AppProperties';
 interface QuickCommentModalProps {
   isOpen: boolean;
   onClose(): void;
-  onSelectImage(path: string): void;
+  onSelectImage(path: string): void | Promise<void>;
 }
 
 export default function QuickCommentModal({ isOpen, onClose, onSelectImage }: QuickCommentModalProps) {
@@ -23,12 +23,18 @@ export default function QuickCommentModal({ isOpen, onClose, onSelectImage }: Qu
   const selectedImagePath = activeView === 'editor' ? selectedImage?.path || null : null;
   const finalPreviewUrl = useEditorStore((state) => state.finalPreviewUrl);
   const libraryActivePath = useLibraryStore((state) => state.libraryActivePath);
+  const libraryComment = useLibraryStore((state) => state.exifByPath[state.libraryActivePath ?? '']?.UserComment);
   const setLibrary = useLibraryStore((state) => state.setLibrary);
   const imageList = useLibraryStore((state) => state.imageList);
   const thumbnails = useProcessStore((state) => state.thumbnails);
   const { displayList: sortedImageList } = useSortedLibrary();
   const { handleUpdateExif } = useLibraryActions();
-  const [comment, setComment] = useState('');
+  const [draft, setDraft] = useState<{ path: string; value: string } | null>(null);
+  const [batchPaste, setBatchPaste] = useState(false);
+  const [emptyClipboard, setEmptyClipboard] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
 
@@ -41,9 +47,12 @@ export default function QuickCommentModal({ isOpen, onClose, onSelectImage }: Qu
     return {
       path,
       fileName: path.split(/[\\/]/).pop() || path,
-      comment: (selectedImagePath === path ? selectedImage?.exif?.UserComment : libraryImage?.exif?.UserComment) || '',
+      comment:
+        (selectedImagePath ? selectedImage?.exif?.UserComment : (libraryComment ?? libraryImage?.exif?.UserComment)) ??
+        '',
     };
-  }, [imageList, libraryActivePath, selectedImage, selectedImagePath]);
+  }, [imageList, libraryActivePath, libraryComment, selectedImage, selectedImagePath]);
+  const comment = draft && draft.path === target?.path ? draft.value : (target?.comment ?? '');
 
   const fallbackImageUrl = target?.path
     ? selectedImagePath === target.path && finalPreviewUrl
@@ -88,55 +97,55 @@ export default function QuickCommentModal({ isOpen, onClose, onSelectImage }: Qu
     };
   }, [fallbackImageUrl, isOpen, target?.path]);
 
-  useEffect(() => {
-    if (isOpen) setComment(target?.comment || '');
-  }, [isOpen, target?.comment]);
-
-  const saveComment = useCallback(
-    async (path: string | undefined, value: string) => {
-      if (!path) return;
-      const nextComment = value.trim();
-      const { selectedImage } = useEditorStore.getState();
-      const { imageList: currentImageList } = useLibraryStore.getState();
-      const currentComment =
-        selectedImage?.path === path
-          ? selectedImage.exif?.UserComment || ''
-          : currentImageList.find((image) => image.path === path)?.exif?.UserComment || '';
-
-      if (currentComment === nextComment) return;
-      await handleUpdateExif([path], { UserComment: nextComment });
-    },
-    [handleUpdateExif],
-  );
-
-  const handleClose = useCallback(async () => {
-    await saveComment(target?.path, comment);
+  const close = () => {
+    setDraft(null);
+    setBatchPaste(false);
+    setEmptyClipboard(false);
     onClose();
-  }, [comment, onClose, saveComment, target?.path]);
+  };
 
-  const navigateBy = useCallback(
-    async (delta: -1 | 1) => {
-      if (!target?.path || sortedImageList.length === 0) return;
-      const currentIndex = sortedImageList.findIndex((image) => image.path === target.path);
-      if (currentIndex === -1) return;
+  const saveAndMove = async (value: string, action: 'close' | 'batch' | -1 | 1) => {
+    if (savingRef.current) return;
+    if (!target) {
+      if (action === 'close') close();
+      return;
+    }
 
-      const nextIndex = (currentIndex + delta + sortedImageList.length) % sortedImageList.length;
-      const nextPath = sortedImageList[nextIndex]?.path;
-      if (!nextPath) return;
+    const currentIndex = sortedImageList.findIndex((image) => image.path === target.path);
+    let nextPath: string | undefined;
+    if (currentIndex !== -1 && action !== 'close') {
+      const length = sortedImageList.length;
+      const nextIndex = action === 'batch' ? currentIndex + 1 : (currentIndex + action + length) % length;
+      nextPath = sortedImageList[nextIndex]?.path;
+    }
 
-      const previousPath = target.path;
-      const previousComment = comment;
-
-      if (isEditorMode) {
-        onSelectImage(nextPath);
-      } else {
-        setLibrary({ libraryActivePath: nextPath, multiSelectedPaths: [nextPath], selectionAnchorPath: nextPath });
+    savingRef.current = true;
+    setIsSaving(true);
+    setEmptyClipboard(false);
+    try {
+      const nextComment = value.trim();
+      if (nextComment !== target.comment && !(await handleUpdateExif([target.path], { UserComment: nextComment }))) {
+        return;
       }
 
-      void saveComment(previousPath, previousComment);
-    },
-    [comment, isEditorMode, onSelectImage, saveComment, setLibrary, sortedImageList, target?.path],
-  );
+      setDraft(null);
+      if (action === 'close' || (action === 'batch' && !nextPath)) {
+        close();
+      } else if (nextPath && nextPath !== target.path) {
+        if (isEditorMode) {
+          await onSelectImage(nextPath);
+        } else {
+          setLibrary({ libraryActivePath: nextPath, multiSelectedPaths: [nextPath], selectionAnchorPath: nextPath });
+        }
+      }
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
+  };
+
+  const handleClose = () => void saveAndMove(comment, 'close');
+  const navigateBy = (delta: -1 | 1) => void saveAndMove(comment, delta);
 
   if (!isOpen) return null;
 
@@ -184,9 +193,26 @@ export default function QuickCommentModal({ isOpen, onClose, onSelectImage }: Qu
 
         <div className="p-4">
           <textarea
+            ref={textareaRef}
             autoFocus
+            readOnly={isSaving}
             className="min-h-36 w-full resize-y rounded-lg border border-border-color bg-bg-secondary p-3 text-sm text-text-primary outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/30"
-            onChange={(event) => setComment(event.target.value)}
+            onChange={(event) => {
+              if (target) setDraft({ path: target.path, value: event.target.value });
+              setEmptyClipboard(false);
+            }}
+            onPaste={(event) => {
+              if (!batchPaste && !savingRef.current) return;
+              event.preventDefault();
+              if (!target || savingRef.current) return;
+              const value = event.clipboardData.getData('text/plain');
+              if (!value.trim()) {
+                setEmptyClipboard(true);
+                return;
+              }
+              setDraft({ path: target.path, value });
+              void saveAndMove(value, 'batch');
+            }}
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') handleClose();
               if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') {
@@ -201,18 +227,53 @@ export default function QuickCommentModal({ isOpen, onClose, onSelectImage }: Qu
             placeholder={t('modals.quickComment.placeholder')}
             value={comment}
           />
+          <label className="mt-2 flex w-fit items-center gap-2 text-sm text-text-primary">
+            <input
+              type="checkbox"
+              checked={batchPaste}
+              disabled={isSaving}
+              className="accent-accent"
+              onChange={(event) => {
+                setBatchPaste(event.target.checked);
+                setEmptyClipboard(false);
+                if (event.target.checked) textareaRef.current?.focus();
+              }}
+            />
+            {t('modals.quickComment.batchPaste')}
+          </label>
+          {batchPaste && <p className="mt-1 text-xs text-text-secondary">{t('modals.quickComment.batchPasteHint')}</p>}
+          {emptyClipboard && (
+            <p role="status" className="mt-1 text-xs text-text-secondary">
+              {t('modals.quickComment.emptyClipboard')}
+            </p>
+          )}
         </div>
 
         <div className="flex items-center justify-between border-t border-bg-primary/80 px-4 py-3 text-xs text-text-secondary">
           <span>{t('modals.quickComment.hint')} · Ctrl+H/L previous/next · Esc saves</span>
           <div className="flex gap-2">
-            <button className="rounded-md px-2 py-1.5 hover:bg-bg-primary" onClick={() => navigateBy(-1)} type="button">
+            <button
+              disabled={isSaving}
+              className="rounded-md px-2 py-1.5 hover:bg-bg-primary disabled:opacity-50"
+              onClick={() => navigateBy(-1)}
+              type="button"
+            >
               <ChevronLeft size={16} />
             </button>
-            <button className="rounded-md px-2 py-1.5 hover:bg-bg-primary" onClick={() => navigateBy(1)} type="button">
+            <button
+              disabled={isSaving}
+              className="rounded-md px-2 py-1.5 hover:bg-bg-primary disabled:opacity-50"
+              onClick={() => navigateBy(1)}
+              type="button"
+            >
               <ChevronRight size={16} />
             </button>
-            <button className="rounded-md bg-accent px-3 py-1.5 text-button-text" onClick={handleClose} type="button">
+            <button
+              disabled={isSaving}
+              className="rounded-md bg-accent px-3 py-1.5 text-button-text disabled:opacity-50"
+              onClick={handleClose}
+              type="button"
+            >
               {t('modals.quickComment.save')}
             </button>
           </div>

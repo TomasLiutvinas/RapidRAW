@@ -32,7 +32,7 @@ import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { useDroppable } from '@dnd-kit/core';
+import { useDraggable, useDroppable } from '@dnd-kit/core';
 import Text from '../../ui/Text';
 import TargetAlbumShortcut from '../../ui/TargetAlbumShortcut';
 import { TextColors, TextVariants, TextWeights } from '../../../types/typography';
@@ -58,7 +58,7 @@ export interface FolderTree {
 interface FolderTreeProps {
   isResizing: boolean;
   onContextMenu(event: any, path: string | null, isPinned?: boolean): void;
-  onAlbumContextMenu(event: any, item: AlbumItem | null): void;
+  onAlbumContextMenu(event: any, item: AlbumItem | null, section?: string): void;
   onFolderSelect(folder: string, skipHistory?: boolean): void;
   onSelectAlbum(albumId: string, albumName: string, images: string[], skipHistory?: boolean): void;
   onToggleFolder(folder: string): void;
@@ -395,14 +395,26 @@ function AlbumTreeNode({
   const isSelected = item.id === selectedAlbumId;
   const imageCount = getAlbumImageCount(item);
 
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    isDragging,
+  } = useDraggable({
+    id: `album-item-${item.id}`,
+    data: { type: 'album-item', id: item.id },
+    disabled: sectionId !== 'albums' || isLayoutDragging,
+  });
   const { setNodeRef, isOver, active } = useDroppable({
     id: `album-${sectionId}-${item.id}`,
-    data: { type: 'album', id: item.id },
-    disabled: isGroup || isLayoutDragging,
+    data: { type: isGroup ? 'album-group' : 'album', id: item.id },
+    disabled: isLayoutDragging,
   });
 
   const isImageDrag = active?.data?.current?.type === 'library-image';
-  const isDropTarget = isOver && isImageDrag && !isGroup;
+  const isDropTarget =
+    isOver &&
+    (isGroup ? active?.data.current?.type === 'album-item' && active.data.current.id !== item.id : isImageDrag);
 
   let ItemIcon = isGroup ? (isExpanded ? FolderOpen : Folder) : AlbumIcon;
   if (item.icon && ALBUM_ICONS[item.icon]) {
@@ -419,8 +431,14 @@ function AlbumTreeNode({
   return (
     <Text as="div" color={TextColors.primary} weight={TextWeights.medium}>
       <div
-        ref={setNodeRef}
+        ref={(node) => {
+          setNodeRef(node);
+          setDragRef(node);
+        }}
+        {...attributes}
+        {...listeners}
         className={clsx('flex items-center gap-2 p-1.5 rounded-md transition-colors cursor-pointer', {
+          'opacity-50': isDragging,
           'bg-surface': isSelected && !isDropTarget,
           'hover:bg-card-active': !isSelected && !isDropTarget,
           'bg-accent/20': isDropTarget,
@@ -774,6 +792,14 @@ export default function FolderTree({
     invoke(Invokes.GetAlbums).then((res: any) => useLibraryStore.getState().setLibrary({ albumTree: res }));
   }, []);
 
+  useEffect(() => {
+    const refreshCounts = () => {
+      void refreshAllFolderTrees();
+    };
+    window.addEventListener('focus', refreshCounts);
+    return () => window.removeEventListener('focus', refreshCounts);
+  }, [refreshAllFolderTrees]);
+
   const toggleSection = (section: string) => {
     if (appSettings) {
       const isOpen = openSections.includes(section);
@@ -865,9 +891,11 @@ export default function FolderTree({
         newSections.push('current');
         changed = true;
       }
-      if (hasAlbumResults && !newSections.includes('albums')) {
-        newSections.push('albums');
-        changed = true;
+      for (const section of ['albums', 'editingSets']) {
+        if (hasAlbumResults && !newSections.includes(section)) {
+          newSections.push(section);
+          changed = true;
+        }
       }
 
       if (changed) {
@@ -886,11 +914,13 @@ export default function FolderTree({
 
   const isPinnedOpen = openSections.includes('pinned');
   const isCurrentOpen = openSections.includes('current');
-  const isAlbumsOpen = openSections.includes('albums');
+  const { setNodeRef: setAlbumsRootRef, isOver: isAlbumsRootOver } = useDroppable({
+    id: 'albums-root',
+    data: { type: 'album-group', id: null },
+  });
 
   const hasVisiblePinnedTrees = filteredPinnedTrees && filteredPinnedTrees.length > 0;
   const hasVisibleAlbums = filteredAlbumTree && filteredAlbumTree.length > 0;
-  const showAlbumsSection = hasVisibleAlbums || (!isSearching && albumTree.length === 0);
 
   return (
     <div
@@ -1020,68 +1050,100 @@ export default function FolderTree({
               </>
             )}
 
-            {showAlbumsSection && (
-              <>
-                <div>
-                  <SectionHeader
-                    title={t('library.folders.sections.albums')}
-                    help={t('library.folders.sectionHelp.albums')}
-                    helpHint={t('library.folders.sectionHelp.hint')}
-                    isOpen={isAlbumsOpen}
-                    onToggle={() => toggleSection('albums')}
-                  />
-                </div>
-                <AnimatePresence>
-                  {isAlbumsOpen && (
-                    <motion.div
-                      initial={{ height: 0, opacity: 0 }}
-                      animate={{ height: 'auto', opacity: 1 }}
-                      exit={{ height: 0, opacity: 0 }}
-                      className="overflow-hidden"
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onAlbumContextMenu(e, null);
+            {(['editingSets', 'albums'] as const).map((section) => {
+              const isEditing = section === 'editingSets';
+              const items = filteredAlbumTree.filter(
+                (item) => (item.type === 'album' && item.editingSet === true) === isEditing,
+              );
+              const isOpen = openSections.includes(section);
+              if (isSearching && items.length === 0) return null;
+              return (
+                <div key={section}>
+                  <div className="flex items-center" ref={isEditing ? undefined : setAlbumsRootRef}>
+                    <div
+                      className={clsx('min-w-0 flex-1 rounded-md', !isEditing && isAlbumsRootOver && 'bg-accent/20')}
+                    >
+                      <SectionHeader
+                        title={t(
+                          isEditing ? 'library.folders.sections.editingSets' : 'library.folders.sections.albums',
+                        )}
+                        help={isEditing ? undefined : t('library.folders.sectionHelp.albums')}
+                        helpHint={isEditing ? undefined : t('library.folders.sectionHelp.hint')}
+                        isOpen={isOpen}
+                        onToggle={() => toggleSection(section)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="rounded p-1.5 text-text-secondary hover:bg-surface hover:text-text-primary"
+                      aria-label={t(isEditing ? 'editingSets.createTitle' : 'contextMenus.albums.newAlbum')}
+                      onClick={(event) => {
+                        if (isEditing) {
+                          useUIStore.getState().setUI({ editingSetPaths: [] });
+                        } else {
+                          const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                          onAlbumContextMenu(
+                            { clientX: left, clientY: bottom, preventDefault() {}, stopPropagation() {} },
+                            null,
+                          );
+                        }
                       }}
                     >
-                      <div className="pt-1 pb-2">
-                        <AnimatePresence>
-                          {filteredAlbumTree.map((item: any) => (
-                            <motion.div
-                              key={`albums-${item.id}`}
-                              initial={{ opacity: 0, height: 0, x: -15 }}
-                              animate={{ opacity: 1, height: 'auto', x: 0 }}
-                              exit={{ opacity: 0, height: 0, x: -15, overflow: 'hidden' }}
-                              transition={{ duration: 0.2 }}
-                              layout="position"
-                            >
-                              <AlbumTreeNode
-                                sectionId="albums"
-                                item={item}
-                                expandedGroups={effectiveExpandedAlbumGroups}
-                                onToggle={toggleAlbumGroup}
-                                onSelectAlbum={onSelectAlbum}
-                                onContextMenu={onAlbumContextMenu}
-                                selectedAlbumId={activeAlbumId}
-                                showImageCounts={showImageCounts && isHovering}
-                                isLayoutDragging={isLayoutDragging}
-                              />
+                      <Plus size={15} />
+                    </button>
+                  </div>
+                  <AnimatePresence>
+                    {isOpen && (
+                      <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        className="overflow-hidden"
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onAlbumContextMenu(e, null, section);
+                        }}
+                      >
+                        <div className="pt-1 pb-2">
+                          <AnimatePresence>
+                            {items.map((item) => (
+                              <motion.div
+                                key={`albums-${item.id}`}
+                                initial={{ opacity: 0, height: 0, x: -15 }}
+                                animate={{ opacity: 1, height: 'auto', x: 0 }}
+                                exit={{ opacity: 0, height: 0, x: -15, overflow: 'hidden' }}
+                                transition={{ duration: 0.2 }}
+                                layout="position"
+                              >
+                                <AlbumTreeNode
+                                  sectionId={section}
+                                  item={item}
+                                  expandedGroups={effectiveExpandedAlbumGroups}
+                                  onToggle={toggleAlbumGroup}
+                                  onSelectAlbum={onSelectAlbum}
+                                  onContextMenu={onAlbumContextMenu}
+                                  selectedAlbumId={activeAlbumId}
+                                  showImageCounts={showImageCounts && isHovering}
+                                  isLayoutDragging={isLayoutDragging}
+                                />
+                              </motion.div>
+                            ))}
+                          </AnimatePresence>
+                          {items.length === 0 && !isSearching && (
+                            <motion.div layout="position">
+                              <Text variant={TextVariants.small} className="p-2 text-center">
+                                {t(isEditing ? 'editingSets.empty' : 'library.folders.albumsEmpty')}
+                              </Text>
                             </motion.div>
-                          ))}
-                        </AnimatePresence>
-                        {albumTree.length === 0 && !isSearching && (
-                          <motion.div layout="position">
-                            <Text variant={TextVariants.small} className="p-2 text-center">
-                              {t('library.folders.albumsEmpty')}
-                            </Text>
-                          </motion.div>
-                        )}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </>
-            )}
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              );
+            })}
 
             <ImmichSection
               header={

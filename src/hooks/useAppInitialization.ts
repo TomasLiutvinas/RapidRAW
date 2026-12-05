@@ -1,5 +1,8 @@
+import { findAlbum } from '../utils/albums';
+import type { AlbumItem } from '../components/ui/AppProperties';
 import type { FolderTree } from '../components/panel/right/FolderTree';
 import { useEffect, useRef } from 'react';
+import { moveAlbumItem, setTargetAlbum } from './useLibraryActions';
 import { invoke } from '@tauri-apps/api/core';
 import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -180,6 +183,18 @@ export const useAppInitialization = ({
         setLocalUiScale(settings.uiScale);
         setAppSettings(settings);
         useLibraryStore.getState().setLibrary({ targetAlbumId: settings.targetAlbumId ?? null });
+        if (settings.targetAlbumId) {
+          const targetId = settings.targetAlbumId;
+          try {
+            const tree = await invoke<AlbumItem[]>(Invokes.GetAlbums);
+            const target = findAlbum(tree, targetId);
+            if (target && target.editingSet === undefined && (await moveAlbumItem(targetId, null, true))) {
+              await setTargetAlbum(targetId);
+            }
+          } catch (err) {
+            console.error('Failed to load the previous Quick Add target', err);
+          }
+        }
         i18n.changeLanguage(settings.language);
 
         if (settings?.sortCriteria) setSortCriteria(settings.sortCriteria);

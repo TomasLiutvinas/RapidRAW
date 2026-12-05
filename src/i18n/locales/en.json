@@ -292,6 +292,14 @@
       "moveTo": "Move To...",
       "newAlbum": "New Album",
       "newGroup": "New Group",
+      "createFromFolder": "Create Album from Folder…",
+      "addFiles": "Add Files…",
+      "addFromFolder": "Add from Folder…",
+      "includeSubfolders": "Include photos from subfolders?",
+      "includeSubfoldersYes": "Include subfolders",
+      "includeSubfoldersNo": "Selected folder only",
+      "noSupportedFiles": "The selection contains no supported photos.",
+      "empty": "This album is empty.",
       "renameAlbum": "Rename Album",
       "renameGroup": "Rename Group",
       "rootDir": "Root Directory",
@@ -711,6 +719,7 @@
           "name": "1:1"
         }
       },
+      "resetCrop": "Reset crop",
       "resetTooltip": "Reset Crop & Transform",
       "rotationHeading": "Rotation",
       "title": "Crop & Transform",
@@ -1294,6 +1303,7 @@
       },
       "raw": {
         "all": "All Types",
+        "quickAll": "All",
         "nonRawOnly": "Non-RAW Only",
         "rawOnly": "RAW Only"
       }
@@ -1314,6 +1324,7 @@
       },
       "sections": {
         "albums": "Albums",
+        "editingSets": "Editing Sets",
         "folders": "Folders",
         "pinned": "Pinned"
       },
@@ -1840,9 +1851,12 @@
       "searchLabel": "Search pictures"
     },
     "quickComment": {
+      "batchPaste": "Paste, save & next",
+      "batchPasteHint": "Ctrl+V replaces this comment, saves it, and advances to the next visible photo.",
+      "emptyClipboard": "The clipboard has no text to paste.",
       "cancel": "Cancel",
       "close": "Close comment editor",
-      "hint": "Ctrl/⌘ + Enter to save",
+      "hint": "Ctrl+Enter to save",
       "placeholder": "Write a short comment for this photo...",
       "save": "Save",
       "title": "Photo Comment"
@@ -2537,11 +2551,53 @@
     "folderPattern": "YYYY/YYYY-MM-DD/original filename",
     "scanNotice": "The first scan may take a while to check existing files. You can stop and scan again later; completed checks are remembered."
   },
+  "filenameOrder": {
+    "reorder": "Reorder by filename",
+    "hint": "Drag photos into position. Saving adds numbered prefixes to the filenames.",
+    "cancel": "Cancel",
+    "save": "Save order",
+    "saving": "Saving order…",
+    "failed": "Could not save filename order. {{error}}",
+    "refreshFailed": "Files were renamed, but the library could not refresh. {{error}}"
+  },
+  "albumOrder": {
+    "sort": "Album order",
+    "sortHelp": "Shows the saved sequence for this album and its exports. Drag photos to change it.",
+    "inlineHint": "Save this sequence for the album and its exports. Filenames stay the same.",
+    "copyFilenameAscending": "Use filename order (A–Z)",
+    "copyFilenameDescending": "Use filename order (Z–A)",
+    "sequence": "Sequence photos",
+    "sequenceHint": "Select a photo and press Enter to place it next. Unplaced photos follow in saved album order.",
+    "sequenceProgress": "{{placed}} of {{total}} placed",
+    "placeNext": "Place at #{{position}}",
+    "undoPlacement": "Undo last",
+    "position": "Album position {{position}}",
+    "arrange": "Arrange photos",
+    "instructions": "Drag photos or use the arrows to set the order for this album and its exports.",
+    "dragPhoto": "Drag {{name}}",
+    "moveUp": "Move {{name}} up",
+    "moveDown": "Move {{name}} down",
+    "cancel": "Cancel",
+    "save": "Save order",
+    "saveFailed": "Could not save the album order.",
+    "exportHint": "Start the template with {{token}} to keep the album order when sorting exported files by name."
+  },
   "editingSets": {
     "createFromSelection": "Create editing set from selection…",
     "createTitle": "Create editing set",
     "namePlaceholder": "e.g. Bar photoshoot",
-    "createButton": "Create and open album",
+    "createButton": "Create and open set",
+    "moveToAlbums": "Move to Albums",
+    "moveToEditingSets": "Move to Editing Sets",
+    "empty": "No editing sets yet.",
+    "emptySet": "This editing set is empty.",
+    "viewTitle": "Editing Set · {{name}}",
+    "addExportedPhotos": "Add exported photos to Album",
+    "noExportAlbum": "No album",
+    "exportAlbumName": "Album name",
+    "exportAlbumUnavailable": "The selected album is unavailable.",
+    "exportAlbumFailed": "Photos were exported, but the album could not be updated. {{error}}",
+    "emptySetHelp": "Browse your folders and use the editing set shortcut to add photos.",
     "chooseTarget": "Choose an editing set first. Right-click an album and choose “Use as editing set”.",
     "missingAlbum": "That editing set no longer exists. Choose another album.",
     "createFailed": "Could not create editing set: {{error}}",
@@ -2549,6 +2605,7 @@
     "useAlbum": "Use as editing set",
     "clearTarget": "Stop adding to this album",
     "exportAlbum": "Export album…",
+    "exportSet": "Export editing set…",
     "exportingAlbum_one": "Album: {{name}} · 1 photo",
     "exportingAlbum_other": "Album: {{name}} · {{count}} photos",
     "exportSelectionInstead": "Use selected photos instead",
