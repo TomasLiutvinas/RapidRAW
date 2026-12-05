@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { ImageFile } from '../ui/AppProperties';
+import { ImageFile } from '../../types/library';
 import Text from '../ui/Text';
 import { TextVariants } from '../../types/typography';
 

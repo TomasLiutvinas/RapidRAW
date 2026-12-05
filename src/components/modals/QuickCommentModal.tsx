@@ -8,7 +8,7 @@ import { useProcessStore } from '../../store/useProcessStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useLibraryActions } from '../../hooks/useLibraryActions';
 import { useSortedLibrary } from '../../hooks/useSortedLibrary';
-import { Invokes } from '../ui/AppProperties';
+import { Invokes } from '../../types/invokes';
 
 interface QuickCommentModalProps {
   isOpen: boolean;

@@ -11,6 +11,10 @@ The previous 1.6.6 integration remains at `integrate-upstream-2026-10-20`, with 
 pre-update backup at `backup/pre-upstream-2026-10-20` (`8fa33237`).
 The earlier 1.6.4 integration is retained as `integrate-upstream-2026-10-04`, with its
 pre-update backup at `backup/pre-upstream-fixes-2026-10-04` (`edc535bc`).
+The `integrate-upstream-1.7.2` branch merges the upstream `v1.7.2` release
+(`3f634d54`). The pre-update fork is preserved at `backup/pre-upstream-1.7.2`
+(`0431d288`). See [the v1.7.2 integration notes](#v172-upstream-integration).
+
 The previous customized branch is `ui-performance-rotation-v1.6.2`. The last known-good pre-1.6.2
 snapshot is preserved as `backup/ui-performance-rotation-v1.5.9` at `e34da599`.
 
@@ -100,6 +104,11 @@ command is `npm run tauri build -- --no-bundle`.
 
 The fork's configured package targets are `deb` and `rpm`; AppImage packaging is intentionally
 disabled because `linuxdeploy` is not part of this workflow.
+
+Upstream v1.7.2 requires Rust 1.98. In the integration checkout, select the installed toolchain
+explicitly if the default compiler is older:
+
+`RUSTUP_TOOLCHAIN=1.98 npm run build:local`
 
 ## Upstream update procedure
 
@@ -397,3 +406,22 @@ locked-ratio edge resizing, rotated-image bounds, and straighten/perspective pre
 TypeScript retains its existing 63 diagnostics and ESLint its existing 854 findings; no new
 diagnostics by file/rule, and the new component passes ESLint. No real media or sidecars were edited.
 The previous launcher is backed up at `/tmp/RapidRAW-pre-crop-20261110` for this machine session.
+
+
+## v1.7.2 upstream integration
+
+The integration adopts upstream's reworked RAW pipeline, wide-gamut and HDR export, photo merges,
+capture sharpening, and video projects. The fork uses upstream's new library and export modules
+for card write guards, camera and file import deduplication, editing set metadata and saved order,
+and adding local export results to an album. The crop tool uses upstream's fit and zoom handling
+with the fork's stationary-frame pan, handles, and drag preview.
+
+Validation used an isolated checkout and application directories. Browser tests with mocked Tauri
+commands covered the camera import dialog, editing-set export in saved order with a filter active,
+and crop component panning and commit timing. On the RTX 3090, a 3072 × 1536 16-bit TIFF exported
+without a discontinuity at the 2048-pixel tile boundary. Two copied edited CR3 files exported at
+6240 × 4160 in both versions, with mean absolute differences of about 2 of 255 per RGB channel.
+The render comparison used copies of the original sidecars.
+
+The integration still needs hands-on validation of video playback and export, plus a physical-card
+smoke test, before replacing the daily launcher.

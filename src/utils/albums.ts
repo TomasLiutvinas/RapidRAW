@@ -1,4 +1,4 @@
-import type { Album, AlbumItem } from '../components/ui/AppProperties';
+import type { Album, AlbumItem } from '../types/library';
 
 export function findAlbum(items: AlbumItem[], id: string | null): Album | undefined {
   if (id === null) return;

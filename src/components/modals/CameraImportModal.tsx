@@ -7,8 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { useUIStore } from '../../store/useUIStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { useProcessStore } from '../../store/useProcessStore';
-import { AppSettings } from '../ui/AppProperties';
-import { Status } from '../ui/ExportImportProperties';
+import { AppSettings } from '../../types/settings';
+import { Status } from '../../types/export';
 import { formatBytes } from '../../utils/formatBytes';
 
 type Options = NonNullable<AppSettings['cameraImport']>;

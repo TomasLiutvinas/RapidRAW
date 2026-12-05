@@ -14,8 +14,8 @@ import { saveAlbumImageOrder } from '../../hooks/useLibraryActions';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useProcessStore } from '../../store/useProcessStore';
 import { comparePhotoFilenames, getPhotoFilename } from '../../utils/filenameOrder';
-import type { Album } from '../ui/AppProperties';
-import { SortDirection } from '../ui/AppProperties';
+import type { Album } from '../../types/library';
+import { SortDirection } from '../../types/library';
 import Button from '../ui/Button';
 import { PhotoOrderMarker } from '../panel/library/LibraryItems';
 

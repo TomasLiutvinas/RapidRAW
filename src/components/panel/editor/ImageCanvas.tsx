@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, memo, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, memo, useMemo, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import CropSelection from './CropSelection';
 import { Stage, Layer, Ellipse, Line, Transformer, Group, Circle, Rect, Arrow } from 'react-konva';
@@ -18,23 +18,63 @@ import {
   RelightLight,
   createRelightLight,
 } from '../../../utils/adjustments';
-import { Mask, SubMask, SubMaskMode, ToolType } from '../right/Masks';
-import { AppSettings, BrushSettings, Invokes, Panel, SelectedImage, TransformState } from '../../ui/AppProperties';
+import { Mask, SubMask, SubMaskMode, ToolType } from '../../../types/masks';
+import { AppSettings } from '../../../types/settings';
+import { BrushSettings, SelectedImage, TransformState, type OverlayMode } from '../../../types/editor';
+import { Invokes } from '../../../types/invokes';
+import { Panel } from '../../../types/ui';
 import { RenderSize } from '../../../hooks/useImageRenderSize';
 import { useDelayedLoading } from '../../../hooks/useDelayedLoading';
 import { useTranslation } from 'react-i18next';
+import {
+  isVideoPlaying as isPlaybackRunning,
+  isVideoRetouch,
+  pausePlayback,
+  sampleKeyColor,
+  sampleMaskReference,
+  shownStampContainer,
+  stampWarpsNow,
+  useFollowEpoch,
+  useMaskFrameTime,
+  useVideoPlaying,
+  useVideoRetouch,
+} from '../../../store/videoIntegration';
+import {
+  StampContainer,
+  TrackedContainer,
+  mapParameters,
+  maskWarp,
+  shownStamp,
+  stampWarps,
+  storedStamp,
+  unmapUpdate,
+  withKeyColor,
+} from '../../../utils/video/maskTracking';
 import { useEditorStore, WgpuPhase } from '../../../store/useEditorStore';
-import { MIXER_SAMPLE_SCREEN_SIZE, useHslMixerPicker } from '../../../hooks/useHslMixerPicker';
-import { isPanelVisible, useUIStore } from '../../../store/useUIStore';
-import type { OverlayMode } from '../right/CropPanel';
-import RelightLightShape, { RelightBasis } from './overlays/RelightLightShape';
+import { SAMPLE_SCREEN_SIZE, sampleRadius, useHslMixerPicker } from '../../../hooks/useHslMixerPicker';
+import { isPanelVisible, usableActivePanel, useUIStore } from '../../../store/useUIStore';
+import VideoCanvasOverlay from '../../video/VideoCanvasOverlay';
+import MaskTrackArea from '../../video/MaskTrackArea';
+import { RelightBasis } from './overlays/RelightLightShape';
+import RelightLights from './overlays/RelightLights';
 import CenterMarkerShape, { CENTER_MARKERS } from './overlays/CenterMarkerShape';
 import CloneSourceOverlay from './overlays/CloneSourceOverlay';
+import { ROTATE_RING_PX, rotateCursor } from '../../../utils/rotateCursor';
+import {
+  PenMaskShape,
+  PlaneEllipseShape,
+  PlaneRectangleShape,
+  RectangleMaskShape,
+  ShapeEvent,
+  ShapeParameters,
+} from './overlays/ShapeMaskOverlay';
+import { PenPoint, newPenPoint } from '../../../utils/maskShapes';
 import { countPatchesOfType, createSubMask, getStrokeCenter } from '../../../utils/maskUtils';
 import {
   calculateStraightenAngle,
+  getCropViewLayout,
+  getOrientedDimensions,
   resolveAspectRatio,
-  cropFitScale,
   type CropChangeOptions,
 } from '../../../utils/cropUtils';
 import { toast } from 'react-toastify';
@@ -137,7 +177,6 @@ interface MaskOverlayProps {
 
 const IDENTITY_3X3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
-const WB_SAMPLE_SCREEN_SIZE = 16;
 const WB_DRAG_THRESHOLD = 4;
 const WB_SWATCH_OFFSET = 18;
 
@@ -261,6 +300,29 @@ const getStoredAiSubMask = (id: string): SubMask | undefined =>
     .getState()
     .adjustments.aiPatches?.flatMap((p: AiPatch) => p.subMasks)
     .find((sm: SubMask) => sm.id === id);
+
+const stampOwner = (id: string | null) =>
+  id && isVideoRetouch()
+    ? (useEditorStore.getState().adjustments.aiPatches as Array<StampContainer> | undefined)?.find((patch) =>
+        patch.subMasks.some((subMask) => subMask.id === id),
+      )
+    : undefined;
+
+const getShownAiSubMask = (id: string): SubMask | undefined => {
+  const subMask = getStoredAiSubMask(id);
+  const owner = stampOwner(id);
+  return subMask && owner
+    ? { ...subMask, parameters: shownStamp(subMask.type, subMask.parameters ?? {}, stampWarpsNow(owner)) }
+    : subMask;
+};
+
+const storedAiParameters = (id: string | null, parameters: SubMask['parameters']) => {
+  const owner = stampOwner(id);
+  const subMask = owner?.subMasks.find((candidate) => candidate.id === id);
+  return owner && subMask && parameters
+    ? storedStamp(subMask.type, parameters, stampWarpsNow(owner), subMask.parameters)
+    : parameters;
+};
 
 const interpolateLine = (start: Coord, end: Coord): Array<Coord> => {
   const dx = end.x - start.x;
@@ -707,16 +769,7 @@ const MaskOverlay = memo(
         const cx = (pRef.current.centerX - cropX) * scale;
         const cy = (pRef.current.centerY - cropY) * scale;
         const angle = Math.atan2(pointerPos.y - cy, pointerPos.x - cx) * (180 / Math.PI);
-
-        const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0px 1px 2px rgba(0,0,0,0.8));">
-          <g transform="rotate(${Math.round(angle)} 16 16)">
-            <path d="M 23 9 A 10 10 0 0 1 23 23" />
-            <path d="M 28 9 L 23 9 L 23 14" />
-            <path d="M 28 23 L 23 23 L 23 18" />
-          </g>
-        </svg>`;
-        const encodedSvg = encodeURIComponent(svgStr);
-        stage.container().style.cursor = `url('data:image/svg+xml;utf8,${encodedSvg}') 16 16, crosshair`;
+        stage.container().style.cursor = rotateCursor(angle);
       },
       [cropX, cropY, scale],
     );
@@ -943,6 +996,41 @@ const MaskOverlay = memo(
       [subMask.id, onMaskInteractionEnd, onUpdate],
     );
 
+    const handleShapeInteractionStart = useCallback(
+      (e: ShapeEvent) => {
+        isDragging.current = true;
+        onMaskInteractionStart(e);
+      },
+      [onMaskInteractionStart],
+    );
+
+    const handleShapeLiveChange = useCallback(
+      (parameters: ShapeParameters) => {
+        onPreviewUpdate?.(subMask.id, { parameters });
+        onUpdate(subMask.id, { parameters });
+      },
+      [onPreviewUpdate, onUpdate, subMask.id],
+    );
+
+    const handleShapeChange = useCallback(
+      (parameters: ShapeParameters) => {
+        updateP(parameters);
+        handleShapeLiveChange(parameters);
+      },
+      [updateP, handleShapeLiveChange],
+    );
+
+    const handleShapeInteractionEnd = useCallback(() => {
+      isDragging.current = false;
+      onMaskInteractionEnd();
+      onUpdate(subMask.id, { parameters: pRef.current });
+    }, [subMask.id, onMaskInteractionEnd, onUpdate]);
+
+    const handleShapeHover = useCallback(
+      (hovered: boolean) => (hovered ? onMaskMouseEnter() : onMaskMouseLeave()),
+      [onMaskMouseEnter, onMaskMouseLeave],
+    );
+
     if (!subMask.visible) {
       return null;
     }
@@ -962,6 +1050,36 @@ const MaskOverlay = memo(
       strokeScaleEnabled: false,
       strokeWidth: isSelected ? 3 : 2,
     };
+
+    if (subMask.type === Mask.Rectangle || subMask.type === Mask.Pen || (subMask.type === Mask.Radial && p.plane)) {
+      const ShapeMask =
+        subMask.type === Mask.Pen
+          ? PenMaskShape
+          : subMask.type === Mask.Radial
+            ? PlaneEllipseShape
+            : p.plane
+              ? PlaneRectangleShape
+              : RectangleMaskShape;
+      return (
+        <ShapeMask
+          parameters={p}
+          cropX={cropX}
+          cropY={cropY}
+          scale={scale}
+          zoomScale={zoomScale}
+          isSelected={isSelected}
+          isToolActive={isToolActive}
+          outline={commonProps}
+          onSelect={handleSelect}
+          onInteractionStart={handleShapeInteractionStart}
+          onLiveChange={handleShapeLiveChange}
+          onChange={handleShapeChange}
+          onInteractionEnd={handleShapeInteractionEnd}
+          onHover={handleShapeHover}
+          getPointer={getPointer}
+        />
+      );
+    }
 
     if (subMask.type === Mask.AiSubject || subMask.type === Mask.QuickEraser) {
       const { startX, startY, endX, endY } = p;
@@ -1059,8 +1177,8 @@ const MaskOverlay = memo(
             <Ellipse
               x={(centerX - cropX) * scale}
               y={(centerY - cropY) * scale}
-              radiusX={Math.max(0.1, radiusX * scale) + 35 / zoomScale}
-              radiusY={Math.max(0.1, radiusY * scale) + 35 / zoomScale}
+              radiusX={Math.max(0.1, radiusX * scale) + ROTATE_RING_PX / zoomScale}
+              radiusY={Math.max(0.1, radiusY * scale) + ROTATE_RING_PX / zoomScale}
               rotation={rotation}
               fill="transparent"
               draggable
@@ -1438,7 +1556,7 @@ const ImageCanvas = memo(
     setIsMaskTouchInteracting,
     showOriginal,
     uncroppedAdjustedPreviewUrl,
-    updateSubMask,
+    updateSubMask: updateStoredSubMask,
     isWbPickerActive = false,
     onWbPicked,
     setAdjustments,
@@ -1453,8 +1571,64 @@ const ImageCanvas = memo(
     subscribeViewTransform,
   }: ImageCanvasProps) => {
     const interactivePatch = useEditorStore((state) => state.interactivePatch);
+    const isVideoPlaying = useVideoPlaying();
+    const liveStamps = useVideoRetouch() && isAiEditing;
+    const maskContainer = isMasking
+      ? (adjustments.masks.find((c: MaskContainer) => c.id === activeMaskContainerId) as TrackedContainer | undefined)
+      : liveStamps
+        ? (adjustments.aiPatches.find((p: AiPatch) => p.id === activeAiPatchContainerId) as StampContainer | undefined)
+        : undefined;
+    const maskTrack = maskContainer?.track;
+    const maskTime = useMaskFrameTime(maskContainer, true);
+    const followEpoch = useFollowEpoch();
+    const orientedFrame = useMemo(
+      () =>
+        getOrientedDimensions(selectedImage.width || 0, selectedImage.height || 0, adjustments.orientationSteps ?? 0),
+      [selectedImage.width, selectedImage.height, adjustments.orientationSteps],
+    );
+    const maskTrackWarp = useMemo(
+      () => maskWarp(maskTrack, maskTime, orientedFrame.width, orientedFrame.height),
+      [maskTrack, orientedFrame, maskTime, followEpoch],
+    );
+    const trackedStamp = liveStamps
+      ? (adjustments.aiPatches as Array<StampContainer>).find(
+          (patch) => !!patch.track?.keys.length || !!patch.sourceTrack?.keys.length,
+        )
+      : undefined;
+    const stampTime = useMaskFrameTime(trackedStamp, true);
+    const shownPatches = useMemo(
+      () =>
+        trackedStamp
+          ? (adjustments.aiPatches as Array<StampContainer>).map((patch) =>
+              shownStampContainer(patch, stampWarps(patch, stampTime, orientedFrame.width, orientedFrame.height)),
+            )
+          : adjustments.aiPatches,
+      [adjustments.aiPatches, trackedStamp, stampTime, orientedFrame, followEpoch],
+    );
+    const storedParameters = useCallback(
+      (id: string | null, parameters: SubMask['parameters']) => {
+        if (isAiEditing) return storedAiParameters(id, parameters);
+        const stored =
+          maskTrackWarp && parameters
+            ? adjustments.masks.flatMap((c: MaskContainer) => c.subMasks).find((sm: SubMask) => sm.id === id)
+            : null;
+        return stored && maskTrackWarp && parameters
+          ? unmapUpdate(stored.type, stored.parameters, parameters, maskTrackWarp)
+          : parameters;
+      },
+      [maskTrackWarp, adjustments.masks, isAiEditing],
+    );
+    const updateSubMask = useCallback(
+      (id: string | null, data: Partial<SubMask>) =>
+        updateStoredSubMask(
+          id,
+          data.parameters ? { ...data, parameters: storedParameters(id, data.parameters) } : data,
+        ),
+      [storedParameters, updateStoredSubMask],
+    );
     const isGuidedPerspectiveActive = useEditorStore((state) => state.isGuidedPerspectiveActive);
     const isRelightPickerActive = useEditorStore((state) => state.isRelightPickerActive);
+    const keyPickerMaskId = useEditorStore((state) => state.keyPickerMaskId);
     const activeRelightLightId = useEditorStore((state) => state.activeRelightLightId);
     const activeCenterMarker = useEditorStore((state) => state.activeCenterMarker);
     const isCenterMarkerSectionOpen = useUIStore(
@@ -1558,7 +1732,7 @@ const ImageCanvas = memo(
         directPatchStateRef.current.inFlight = true;
         directPatchStateRef.current.pending = false;
 
-        const storedParameters = getStoredAiSubMask(activeId)?.parameters;
+        const storedParameters = getShownAiSubMask(activeId)?.parameters;
         const storedSource =
           storedParameters?.sourceX !== undefined && storedParameters?.sourceY !== undefined
             ? { x: storedParameters.sourceX, y: storedParameters.sourceY }
@@ -1592,7 +1766,7 @@ const ImageCanvas = memo(
 
     const commitCloneLines = useCallback(
       (id: string, lines: Array<DrawnLine>, offset: Coord | null) => {
-        const parameters = getStoredAiSubMask(id)?.parameters;
+        const parameters = getShownAiSubMask(id)?.parameters;
         const center = getStrokeCenter(lines);
         const source = offset && center ? { x: center.x + offset.x, y: center.y + offset.y } : null;
         updateSubMask(id, {
@@ -1630,22 +1804,24 @@ const ImageCanvas = memo(
       [selectedImage, setAdjustments, onSelectAiPatchContainer, onSelectAiSubMask, t],
     );
 
-    const handleCloneSourceDrag = useCallback(
-      (source: Coord) => {
-        if (activeAiSubMaskId) triggerDirectPatch(activeAiSubMaskId, source);
-      },
-      [activeAiSubMaskId, triggerDirectPatch],
-    );
-
     const handleCloneSourceDragEnd = useCallback(
       (source: Coord) => {
         const id = useEditorStore.getState().activeAiSubMaskId;
         const subMask = id ? getStoredAiSubMask(id) : undefined;
         if (!subMask || !id) return;
-        updateSubMask(id, { parameters: { ...subMask.parameters, sourceX: source.x, sourceY: source.y } });
+        const moved = storedAiParameters(id, { sourceX: source.x, sourceY: source.y });
+        updateStoredSubMask(id, { parameters: { ...subMask.parameters, ...moved } });
         triggerDirectPatch(id, source);
       },
-      [updateSubMask, triggerDirectPatch],
+      [updateStoredSubMask, triggerDirectPatch],
+    );
+
+    const handleCloneSourceDrag = useCallback(
+      (source: Coord) => {
+        if (isVideoRetouch()) handleCloneSourceDragEnd(source);
+        else if (activeAiSubMaskId) triggerDirectPatch(activeAiSubMaskId, source);
+      },
+      [activeAiSubMaskId, triggerDirectPatch, handleCloneSourceDragEnd],
     );
 
     const viewportWidth = imageRenderSize.containerWidth;
@@ -1712,10 +1888,9 @@ const ImageCanvas = memo(
           setDisplayState((prev) => ({ base: prev.base, fade: newSrc }));
           setIsFadingIn(false);
 
-          let frame1: number;
           let frame2: number;
 
-          frame1 = requestAnimationFrame(() => {
+          const frame1 = requestAnimationFrame(() => {
             frame2 = requestAnimationFrame(() => {
               setIsFadingIn(true);
             });
@@ -1779,17 +1954,10 @@ const ImageCanvas = memo(
         return adjustments.masks.find((c: MaskContainer) => c.id === activeMaskContainerId);
       }
       if (isAiEditing) {
-        return adjustments.aiPatches.find((p: AiPatch) => p.id === activeAiPatchContainerId);
+        return shownPatches.find((p: AiPatch) => p.id === activeAiPatchContainerId);
       }
       return null;
-    }, [
-      adjustments.masks,
-      adjustments.aiPatches,
-      activeMaskContainerId,
-      activeAiPatchContainerId,
-      isMasking,
-      isAiEditing,
-    ]);
+    }, [adjustments.masks, shownPatches, activeMaskContainerId, activeAiPatchContainerId, isMasking, isAiEditing]);
 
     const isActivePatchLoading = useDelayedLoading(!!(activeContainer as AiPatch | undefined)?.isLoading);
 
@@ -1805,6 +1973,28 @@ const ImageCanvas = memo(
       }
       return null;
     }, [activeContainer, activeMaskId, activeAiSubMaskId, isMasking, isAiEditing]);
+
+    const handlePreviewUpdate = useCallback(
+      (id: string, preview: Partial<SubMask>) => {
+        const stored = isAiEditing
+          ? adjustments.aiPatches.find((patch: AiPatch) => patch.id === activeContainer?.id)
+          : activeContainer;
+        if (!stored || !onLiveMaskPreview) return;
+        onLiveMaskPreview({
+          ...stored,
+          subMasks: stored.subMasks.map((sm: SubMask) =>
+            sm.id === id
+              ? {
+                  ...sm,
+                  ...preview,
+                  parameters: preview.parameters ? storedParameters(id, preview.parameters) : sm.parameters,
+                }
+              : sm,
+          ),
+        });
+      },
+      [activeContainer, adjustments.aiPatches, isAiEditing, onLiveMaskPreview, storedParameters],
+    );
 
     const effectiveImageDimensions = useMemo(() => {
       const steps = adjustments.orientationSteps || 0;
@@ -1888,9 +2078,11 @@ const ImageCanvas = memo(
       ],
     );
 
+    const strokeFeather = !isMasking && activeSubMask?.type === Mask.Brush ? 0 : (brushSettings?.feather ?? 0) / 100;
+
     const brushCursorPreview = useMemo(() => {
       const radius = Math.max(0.1, brushStageSize / 2);
-      const feather = Math.max(0, Math.min(1, (brushSettings?.feather ?? 0) / 100));
+      const feather = Math.max(0, Math.min(1, strokeFeather));
       const subMaskOpacity = Math.max(0, Math.min(1, (activeSubMask?.opacity ?? 100) / 100));
       const containerOpacity =
         activeContainer && 'opacity' in activeContainer && typeof activeContainer.opacity === 'number'
@@ -1936,7 +2128,7 @@ const ImageCanvas = memo(
       activeSubMask?.opacity,
       activeSubMask?.parameters?.flow,
       activeSubMask?.type,
-      brushSettings?.feather,
+      strokeFeather,
       brushStageSize,
       baseTool,
       isAltPressed,
@@ -1950,15 +2142,16 @@ const ImageCanvas = memo(
       (isMasking || isAiEditing) && (activeSubMask?.type === Mask.Color || activeSubMask?.type === Mask.Luminance);
     const isInitialDrawing = (isMasking || isAiEditing) && activeSubMask?.parameters?.isInitialDraw === true;
 
-    const isToolActive = isBrushActive || isAiSubjectActive || isInitialDrawing || isParametricActive;
+    const isToolActive =
+      isBrushActive || isAiSubjectActive || isInitialDrawing || isParametricActive || !!keyPickerMaskId;
 
     useEffect(() => {
-      if (maskOverlay && (isMasking || isAiEditing)) {
+      if (maskOverlay && (isMasking || isAiEditing) && !isVideoPlaying) {
         setDisplayedMaskOverlay(maskOverlay);
       } else {
         setDisplayedMaskOverlay(null);
       }
-    }, [maskOverlay, isMasking, isAiEditing]);
+    }, [maskOverlay, isMasking, isAiEditing, isVideoPlaying]);
 
     useEffect(() => {
       if (isToolActive) {
@@ -2006,6 +2199,19 @@ const ImageCanvas = memo(
       return selectedMask ? [...otherMasks, selectedMask] : activeContainer.subMasks;
     }, [activeContainer, activeMaskId, activeAiSubMaskId, isMasking, isAiEditing]);
 
+    const warpedSubMasks = useMemo(
+      () =>
+        maskTrackWarp && isMasking
+          ? new Map<string, SubMask>(
+              sortedSubMasks.map((subMask: SubMask) => [
+                subMask.id,
+                { ...subMask, parameters: mapParameters(subMask.type, subMask.parameters, maskTrackWarp) },
+              ]),
+            )
+          : null,
+      [sortedSubMasks, maskTrackWarp, isMasking],
+    );
+
     const directPatchMarkers = useMemo(() => {
       const markers: any[] = [];
       if (!adjustments.aiPatches && !adjustments.masks) return markers;
@@ -2050,11 +2256,11 @@ const ImageCanvas = memo(
         });
       };
 
-      if (isAiEditing && adjustments.aiPatches) processContainers(adjustments.aiPatches, true);
+      if (isAiEditing && shownPatches) processContainers(shownPatches, true);
       if (isMasking && adjustments.masks) processContainers(adjustments.masks, false);
 
       return markers;
-    }, [adjustments, isAiEditing, isMasking]);
+    }, [adjustments, shownPatches, isAiEditing, isMasking]);
 
     useEffect(() => {
       if (isCropping && uncroppedAdjustedPreviewUrl) {
@@ -2084,12 +2290,13 @@ const ImageCanvas = memo(
         return null;
       }
 
-      const scale = cropFitScale(viewportWidth, viewportHeight, uncroppedEffectiveWidth, uncroppedEffectiveHeight);
-
-      const renderWidth = uncroppedEffectiveWidth * scale;
-      const renderHeight = uncroppedEffectiveHeight * scale;
-
-      return { width: renderWidth, height: renderHeight };
+      const { width, height } = getCropViewLayout(
+        viewportWidth,
+        viewportHeight,
+        uncroppedEffectiveWidth,
+        uncroppedEffectiveHeight,
+      );
+      return { width, height };
     }, [selectedImage?.width, selectedImage?.height, imageRenderSize, adjustments.orientationSteps]);
 
     const cropRect = useMemo<RectBounds | null>(() => {
@@ -2302,8 +2509,7 @@ const ImageCanvas = memo(
       [invH, uncroppedImageRenderSize, selectedImage, adjustments, liveRotation],
     );
 
-    const wbSquareStage = WB_SAMPLE_SCREEN_SIZE / effectiveZoomScale;
-    const mixerSquareStage = MIXER_SAMPLE_SCREEN_SIZE / effectiveZoomScale;
+    const sampleSquareStage = SAMPLE_SCREEN_SIZE / effectiveZoomScale;
 
     const isInsideImage = useCallback(
       (pos: Coord | null | undefined): pos is Coord =>
@@ -2488,10 +2694,10 @@ const ImageCanvas = memo(
 
     const getWbSquareCorners = useCallback(
       (center: Coord) => {
-        const half = wbSquareStage / 2;
+        const half = sampleSquareStage / 2;
         return getWbCorners(center.x - half, center.y - half, center.x + half, center.y + half);
       },
-      [wbSquareStage, getWbCorners],
+      [sampleSquareStage, getWbCorners],
     );
 
     const requestWbSample = useCallback(async (corners: Coord[]) => {
@@ -2576,7 +2782,22 @@ const ImageCanvas = memo(
       }
       setWbBox(null);
       resetWbSample();
-    }, [isWbPickerActive, selectedImage.path, resetWbSample]);
+    }, [isWbPickerActive, isMixerPickerActive, keyPickerMaskId, selectedImage.path, resetWbSample]);
+
+    const pickKeyColor = useCallback(
+      (id: string, pos: Coord) => {
+        const { width, height } = imageRenderSize;
+        const { adjustments } = useEditorStore.getState();
+        void sampleKeyColor(adjustments, pos.x / width, pos.y / height, sampleRadius(effectiveZoomScale, width)).then(
+          (color) => {
+            if (!color || useEditorStore.getState().keyPickerMaskId !== id) return;
+            setEditor({ keyPickerMaskId: null });
+            setAdjustments((prev: Adjustments) => withKeyColor(prev, id, color));
+          },
+        );
+      },
+      [imageRenderSize, effectiveZoomScale, setAdjustments, setEditor],
+    );
 
     const handleStart = useCallback(
       (e: any) => {
@@ -2584,7 +2805,17 @@ const ImageCanvas = memo(
           return;
         }
 
+        const toolPanel = usableActivePanel(useUIStore.getState());
+        const playing = isPlaybackRunning();
+        if ((toolPanel === Panel.Masks || toolPanel === Panel.Ai) && playing) pausePlayback();
+
         if (e.evt && e.evt.cancelable) e.evt.preventDefault();
+
+        if (keyPickerMaskId) {
+          const pos = getCanvasPointer(e.target.getStage());
+          if (!playing && isInsideImage(pos)) pickKeyColor(keyPickerMaskId, pos);
+          return;
+        }
 
         if (isGuidedPerspectiveActive && isCropping) {
           if (e.target === e.target.getStage()) {
@@ -2645,7 +2876,14 @@ const ImageCanvas = memo(
           delete newParams.isInitialDraw;
 
           const activeId = isMasking ? activeMaskId : activeAiSubMaskId;
-          updateSubMask(activeId, { parameters: newParams });
+          const sampling = sampleMaskReference(adjustments, x, y);
+          if (sampling) {
+            void sampling.then((reference) =>
+              updateSubMask(activeId, { parameters: { ...newParams, reference: reference ?? undefined } }),
+            );
+          } else {
+            updateSubMask(activeId, { parameters: newParams });
+          }
           return;
         }
 
@@ -2681,6 +2919,16 @@ const ImageCanvas = memo(
               endY: y,
               range: 0,
             };
+          } else if (activeSubMask.type === Mask.Rectangle) {
+            initialParams = { ...initialParams, centerX: x, centerY: y, width: 0, height: 0, rotation: 0 };
+          } else if (activeSubMask.type === Mask.Pen) {
+            const activeId = isMasking ? activeMaskId : activeAiSubMaskId;
+            const shown =
+              maskTrackWarp && isMasking
+                ? mapParameters(activeSubMask.type, activeSubMask.parameters, maskTrackWarp)
+                : activeSubMask.parameters;
+            initialParams = { ...shown, points: [...(shown.points ?? []), newPenPoint({ x, y })] };
+            updateSubMask(activeId, { parameters: initialParams });
           }
 
           setLocalInitialDrawParams(initialParams);
@@ -2733,7 +2981,7 @@ const ImageCanvas = memo(
 
             const imageSpaceLine: DrawnLine = {
               brushSize: brushImageSpaceSize,
-              feather: brushSettings?.feather ? brushSettings?.feather / 100 : 0,
+              feather: strokeFeather,
               flow: activeLineFlow,
               points: interpolateLine(startImageSpace, endImageSpace),
               tool: effectiveTool,
@@ -2811,11 +3059,15 @@ const ImageCanvas = memo(
         activeRelightLightId,
         addRelightLight,
         moveRelightLight,
+        keyPickerMaskId,
+        pickKeyColor,
         isWbPickerActive,
         isInsideImage,
         isMixerPickerActive,
         startMixerPick,
         isInitialDrawing,
+        maskTrackWarp,
+        effectiveZoomScale,
         isBrushActive,
         isCloneOrHealActive,
         isDirectPatchActive,
@@ -2828,6 +3080,7 @@ const ImageCanvas = memo(
         isAiSubjectActive,
         isParametricActive,
         brushSettings,
+        strokeFeather,
         onSelectMask,
         onSelectAiSubMask,
         isMasking,
@@ -2871,7 +3124,7 @@ const ImageCanvas = memo(
           }
         }
 
-        if (isMixerPickerActive) {
+        if (isMixerPickerActive || keyPickerMaskId) {
           if (pos && isInsideImage(pos)) {
             setPickerHover({ x: pos.x, y: pos.y, visible: true });
           } else {
@@ -2971,23 +3224,31 @@ const ImageCanvas = memo(
             updatedParams.endX = dragStartPointer.current.x - px * handleDist;
             updatedParams.endY = dragStartPointer.current.y - py * handleDist;
             updatedParams.range = R;
+          } else if (activeSubMask.type === Mask.Rectangle) {
+            const square = !!(e.evt ?? e).shiftKey;
+            const side = Math.max(Math.abs(distX), Math.abs(distY));
+            const dx = square ? Math.sign(distX) * side : distX;
+            const dy = square ? Math.sign(distY) * side : distY;
+            updatedParams.centerX = dragStartPointer.current.x + dx / 2;
+            updatedParams.centerY = dragStartPointer.current.y + dy / 2;
+            updatedParams.width = Math.abs(dx);
+            updatedParams.height = Math.abs(dy);
+          } else if (activeSubMask.type === Mask.Pen) {
+            const points: Array<PenPoint> = [...updatedParams.points];
+            const last = points[points.length - 1];
+            points[points.length - 1] = {
+              ...last,
+              outX: x - last.x,
+              outY: y - last.y,
+              inX: last.x - x,
+              inY: last.y - y,
+            };
+            updatedParams.points = points;
           }
 
           setLocalInitialDrawParams(updatedParams);
 
-          if (onLiveMaskPreview && activeContainer && activeSubMask) {
-            const previewSubMask = {
-              ...activeSubMask,
-              parameters: updatedParams,
-            };
-            const previewContainer = {
-              ...activeContainer,
-              subMasks: activeContainer.subMasks.map((sm: SubMask) =>
-                sm.id === activeSubMask.id ? previewSubMask : sm,
-              ),
-            };
-            onLiveMaskPreview(previewContainer);
-          }
+          handlePreviewUpdate(activeSubMask.id, { parameters: updatedParams });
 
           const activeId = isMasking ? activeMaskId : activeAiSubMaskId;
           if (activeId) {
@@ -3029,7 +3290,7 @@ const ImageCanvas = memo(
               ...stroke.lines,
               {
                 brushSize: brushImageSpaceSize,
-                feather: brushSettings?.feather ? brushSettings?.feather / 100 : 0,
+                feather: strokeFeather,
                 points: updatedLine.points.map((p: Coord) => ({ x: p.x / scale + cropX, y: p.y / scale + cropY })),
                 tool: updatedLine.tool,
               },
@@ -3043,7 +3304,7 @@ const ImageCanvas = memo(
 
             const imageSpaceLine: DrawnLine = {
               brushSize: brushImageSpaceSize,
-              feather: brushSettings?.feather ? brushSettings?.feather / 100 : 0,
+              feather: strokeFeather,
               flow: activeLineFlow,
               points: updatedLine.points.map((p: Coord) => ({
                 x: p.x / scale + cropX,
@@ -3069,12 +3330,12 @@ const ImageCanvas = memo(
             });
 
             triggerDirectPatch(activeId);
-          } else if (onLiveMaskPreview && activeContainer && activeSubMask && isBrushActive) {
+          } else if (activeSubMask && isBrushActive) {
             const { scale } = imageRenderSize;
 
             const imageSpaceLine: DrawnLine = {
               brushSize: brushImageSpaceSize,
-              feather: brushSettings?.feather ? brushSettings?.feather / 100 : 0,
+              feather: strokeFeather,
               flow: activeLineFlow,
               points: updatedLine.points.map((p: Coord) => ({
                 x: p.x / scale + cropX,
@@ -3084,22 +3345,9 @@ const ImageCanvas = memo(
             };
 
             const existingLines = activeSubMask.parameters?.lines || [];
-            const previewSubMask = {
-              ...activeSubMask,
-              parameters: {
-                ...activeSubMask.parameters,
-                lines: [...existingLines, imageSpaceLine],
-              },
-            };
-
-            const previewContainer = {
-              ...activeContainer,
-              subMasks: activeContainer.subMasks.map((sm: SubMask) =>
-                sm.id === activeSubMask.id ? previewSubMask : sm,
-              ),
-            };
-
-            onLiveMaskPreview(previewContainer);
+            handlePreviewUpdate(activeSubMask.id, {
+              parameters: { ...activeSubMask.parameters, lines: [...existingLines, imageSpaceLine] },
+            });
           }
           if (e.evt && e.evt.cancelable) e.evt.preventDefault();
         }
@@ -3114,6 +3362,7 @@ const ImageCanvas = memo(
         isToolActive,
         isWbPickerActive,
         isMixerPickerActive,
+        keyPickerMaskId,
         isInitialDrawing,
         activeMaskId,
         activeAiSubMaskId,
@@ -3134,6 +3383,7 @@ const ImageCanvas = memo(
         cropY,
         effectiveImageDimensions,
         brushSettings,
+        strokeFeather,
         isMasking,
         localInitialDrawParams,
         brushImageSpaceSize,
@@ -3225,6 +3475,13 @@ const ImageCanvas = memo(
         isDrawing.current = false;
         const activeId = isMasking ? activeMaskId : activeAiSubMaskId;
 
+        if (activeSubMask.type === Mask.Pen) {
+          if (localInitialDrawParams) updateSubMask(activeId, { parameters: localInitialDrawParams });
+          setLocalInitialDrawParams(null);
+          dragStartPointer.current = null;
+          return;
+        }
+
         const newParams = { ...localInitialDrawParams };
         delete newParams.isInitialDraw;
         const minDrawnSize = 10 / (imageRenderSize.scale * effectiveZoomScale);
@@ -3245,6 +3502,15 @@ const ImageCanvas = memo(
             newParams.endY = dragStartPointer.current!.y;
             newParams.range = 100;
           }
+        } else if (
+          activeSubMask.type === Mask.Rectangle &&
+          (newParams.width < minDrawnSize || newParams.height < minDrawnSize)
+        ) {
+          const size = Math.min(effectiveImageDimensions.width, effectiveImageDimensions.height) * 0.25;
+          newParams.centerX = dragStartPointer.current!.x;
+          newParams.centerY = dragStartPointer.current!.y;
+          newParams.width = size;
+          newParams.height = size;
         }
 
         updateSubMask(activeId, { parameters: newParams });
@@ -3317,7 +3583,7 @@ const ImageCanvas = memo(
       if (isBrushActive) {
         const imageSpaceLine: DrawnLine = {
           brushSize: brushImageSpaceSize,
-          feather: brushSettings?.feather ? brushSettings?.feather / 100 : 0,
+          feather: strokeFeather,
           flow: activeLineFlow,
           points: line.points.map((p: Coord) => ({
             x: p.x / scale + cropX,
@@ -3339,7 +3605,7 @@ const ImageCanvas = memo(
           }
           const offset =
             stroke.offset ??
-            getCloneOffset(getStoredAiSubMask(stroke.id)?.parameters, stroke.lines, imageSpaceLine.points[0]);
+            getCloneOffset(getShownAiSubMask(stroke.id)?.parameters, stroke.lines, imageSpaceLine.points[0]);
           commitCloneLines(stroke.id, [...stroke.lines, imageSpaceLine], offset);
           return;
         }
@@ -3383,6 +3649,7 @@ const ImageCanvas = memo(
       cropX,
       cropY,
       brushSettings,
+      strokeFeather,
       imageRenderSize.scale,
       isAiEditing,
       isBrushActive,
@@ -3534,10 +3801,9 @@ const ImageCanvas = memo(
       }
     }, [baseIsReady, interactivePatch]);
 
-    const cropImageTransforms = useMemo(() => {
-      const rotation = liveRotation !== null && liveRotation !== undefined ? liveRotation : adjustments.rotation || 0;
-      return `rotate(${rotation}deg)`;
-    }, [adjustments.rotation, liveRotation]);
+    const effectiveRotation = liveRotation ?? adjustments.rotation ?? 0;
+
+    const cropImageTransforms = useMemo(() => `rotate(${effectiveRotation}deg)`, [effectiveRotation]);
 
     const clampFineRotation = useCallback((value: number) => Math.max(-45, Math.min(45, value)), []);
 
@@ -3622,7 +3888,7 @@ const ImageCanvas = memo(
         return 'crosshair';
       }
       if (isMixerPickerDragging) return 'move';
-      if (isMixerPickerActive) return pickerHover.visible ? 'none' : 'crosshair';
+      if (isMixerPickerActive || keyPickerMaskId) return pickerHover.visible ? 'none' : 'crosshair';
       if (isParametricActive) return 'crosshair';
       if (isInitialDrawing) return 'crosshair';
 
@@ -3635,6 +3901,7 @@ const ImageCanvas = memo(
       isGuidedPerspectiveActive,
       isCropping,
       isRelightPickerActive,
+      keyPickerMaskId,
       isWbPickerActive,
       wbBox,
       pickerHover.visible,
@@ -3647,20 +3914,9 @@ const ImageCanvas = memo(
       cursorStyle,
     ]);
 
-    const handlePreviewUpdate = useCallback(
-      (id: string, subMaskPreview: Partial<SubMask>) => {
-        if (!activeContainer || !onLiveMaskPreview) return;
-        const previewContainer = {
-          ...activeContainer,
-          subMasks: activeContainer.subMasks.map((sm: SubMask) => (sm.id === id ? { ...sm, ...subMaskPreview } : sm)),
-        };
-        onLiveMaskPreview(previewContainer);
-      },
-      [activeContainer, onLiveMaskPreview],
-    );
-
     const handleMaskInteractionStart = useCallback(
       (e?: any) => {
+        if (isPlaybackRunning()) pausePlayback();
         setIsMaskInteractionActive(true);
         setEditor({ isSliderDragging: true });
         const eventType = e?.evt?.type;
@@ -3697,6 +3953,24 @@ const ImageCanvas = memo(
             ? 0
             : 1;
 
+    const imageBoxStyle: CSSProperties =
+      imageRenderSize.width > 0 && imageRenderSize.height > 0
+        ? {
+            position: 'absolute',
+            left: `${imageRenderSize.offsetX}px`,
+            top: `${imageRenderSize.offsetY}px`,
+            width: `${imageRenderSize.width}px`,
+            height: `${imageRenderSize.height}px`,
+            overflow: 'visible',
+          }
+        : {
+            position: 'absolute',
+            inset: '0px',
+            width: '100%',
+            height: '100%',
+            overflow: 'visible',
+          };
+
     return (
       <div className="relative" style={{ width: '100%', height: '100%', cursor: effectiveCursor }}>
         <div
@@ -3715,27 +3989,7 @@ const ImageCanvas = memo(
             }}
           >
             <div className="absolute inset-0 w-full h-full">
-              <svg
-                className="pointer-events-none"
-                style={
-                  imageRenderSize.width > 0 && imageRenderSize.height > 0
-                    ? {
-                        position: 'absolute',
-                        left: `${imageRenderSize.offsetX}px`,
-                        top: `${imageRenderSize.offsetY}px`,
-                        width: `${imageRenderSize.width}px`,
-                        height: `${imageRenderSize.height}px`,
-                        overflow: 'visible',
-                      }
-                    : {
-                        position: 'absolute',
-                        inset: '0px',
-                        width: '100%',
-                        height: '100%',
-                        overflow: 'visible',
-                      }
-                }
-              >
+              <svg className="pointer-events-none" style={imageBoxStyle}>
                 {displayState.base && (!isWgpuActive || isWgpuHandoffFading) && (
                   <image
                     href={displayState.base}
@@ -3780,22 +4034,29 @@ const ImageCanvas = memo(
               </svg>
 
               {displayedMaskOverlay && (
-                <img
-                  alt="Mask Overlay"
-                  className="absolute pointer-events-none"
-                  src={displayedMaskOverlay.url}
-                  style={{
-                    height: `${displayedMaskOverlay.region[3] * imageRenderSize.height}px`,
-                    left: `${imageRenderSize.offsetX + displayedMaskOverlay.region[0] * imageRenderSize.width}px`,
-                    opacity: maskOpacity,
-                    top: `${imageRenderSize.offsetY + displayedMaskOverlay.region[1] * imageRenderSize.height}px`,
-                    transition: 'opacity 300ms ease-in-out',
-                    width: `${displayedMaskOverlay.region[2] * imageRenderSize.width}px`,
-                    imageRendering: isMaxZoom ? 'pixelated' : 'auto',
-                    zIndex: 3,
-                  }}
-                />
+                <svg
+                  className="pointer-events-none"
+                  style={{ ...imageBoxStyle, opacity: maskOpacity, transition: 'opacity 300ms ease-in-out', zIndex: 3 }}
+                >
+                  <image
+                    href={displayedMaskOverlay.url}
+                    x={`${displayedMaskOverlay.region[0] * 100}%`}
+                    y={`${displayedMaskOverlay.region[1] * 100}%`}
+                    width={`${displayedMaskOverlay.region[2] * 100}%`}
+                    height={`${displayedMaskOverlay.region[3] * 100}%`}
+                    preserveAspectRatio="none"
+                    style={{ imageRendering: isMaxZoom ? 'pixelated' : 'auto' }}
+                  />
+                </svg>
               )}
+
+              <VideoCanvasOverlay
+                style={imageBoxStyle}
+                imageWidth={imageRenderSize.width}
+                imageHeight={imageRenderSize.height}
+                transformScale={transformScale}
+                setIsMaskHovered={setIsMaskHovered}
+              />
             </div>
           </div>
         </div>
@@ -3880,6 +4141,20 @@ const ImageCanvas = memo(
                       >
                         <Layer listening={!showOriginal}>
                           <Group ref={setMaskViewGroup}>
+                            <MaskTrackArea
+                              container={maskContainer}
+                              list={isMasking ? 'masks' : 'aiPatches'}
+                              warp={maskTrackWarp}
+                              frame={effectiveImageDimensions}
+                              cropX={cropX}
+                              cropY={cropY}
+                              scale={imageRenderSize.scale}
+                              zoomScale={effectiveZoomScale}
+                              hidden={isShowingOriginal}
+                              disabled={isToolActive}
+                              getPointer={getCanvasPointer}
+                              setIsMaskHovered={setIsMaskHovered}
+                            />
                             {(isMasking || isAiEditing) &&
                               activeContainer &&
                               sortedSubMasks.map((subMask: SubMask) => {
@@ -3887,7 +4162,7 @@ const ImageCanvas = memo(
                                 const renderSubMask =
                                   subMask.id === activeId && localInitialDrawParams
                                     ? { ...subMask, parameters: localInitialDrawParams }
-                                    : subMask;
+                                    : (warpedSubMasks?.get(subMask.id) ?? subMask);
 
                                 const isDirectPatch =
                                   renderSubMask.type === Mask.Clone ||
@@ -3957,41 +4232,33 @@ const ImageCanvas = memo(
                                 dashed
                               />
                             )}
-                            {isWbPickerActive && pickerHover.visible && !wbBox && (
-                              <SampleOutline
-                                x={pickerHover.x - wbSquareStage / 2}
-                                y={pickerHover.y - wbSquareStage / 2}
-                                width={wbSquareStage}
-                                height={wbSquareStage}
-                                zoomScale={effectiveZoomScale}
-                              />
-                            )}
-                            {isMixerPickerActive && pickerHover.visible && !isMixerPickerDragging && (
-                              <SampleOutline
-                                x={pickerHover.x - mixerSquareStage / 2}
-                                y={pickerHover.y - mixerSquareStage / 2}
-                                width={mixerSquareStage}
-                                height={mixerSquareStage}
-                                zoomScale={effectiveZoomScale}
-                              />
-                            )}
-                            {showRelightLights &&
-                              (adjustments.relightLights || []).map((light: RelightLight) => (
-                                <RelightLightShape
-                                  key={light.id}
-                                  light={light}
-                                  pos={mapRelightUvToCanvas(light)}
-                                  basis={relightBasis}
+                            {pickerHover.visible &&
+                              ((isWbPickerActive && !wbBox) ||
+                                (isMixerPickerActive && !isMixerPickerDragging) ||
+                                keyPickerMaskId) && (
+                                <SampleOutline
+                                  x={pickerHover.x - sampleSquareStage / 2}
+                                  y={pickerHover.y - sampleSquareStage / 2}
+                                  width={sampleSquareStage}
+                                  height={sampleSquareStage}
                                   zoomScale={effectiveZoomScale}
-                                  isActive={light.id === activeRelightLightId}
-                                  onSelect={() => setEditor({ activeRelightLightId: light.id })}
-                                  onMove={(pos) => moveRelightLight(light.id, pos)}
-                                  onAim={(angle, elevation) => aimRelightLight(light.id, angle, elevation)}
-                                  onDragStateChange={(isDragging) => setEditor({ isSliderDragging: isDragging })}
-                                  onHoverChange={setIsMaskHovered}
-                                  onTouchInteraction={() => setIsMaskTouchInteracting(true)}
                                 />
-                              ))}
+                              )}
+                            {showRelightLights && (
+                              <RelightLights
+                                lights={adjustments.relightLights || []}
+                                activeId={activeRelightLightId}
+                                basis={relightBasis}
+                                zoomScale={effectiveZoomScale}
+                                toCanvas={mapRelightUvToCanvas}
+                                onSelect={(id) => setEditor({ activeRelightLightId: id })}
+                                onMove={moveRelightLight}
+                                onAim={aimRelightLight}
+                                onDragStateChange={(isDragging) => setEditor({ isSliderDragging: isDragging })}
+                                onHoverChange={setIsMaskHovered}
+                                onTouchInteraction={() => setIsMaskTouchInteracting(true)}
+                              />
+                            )}
                             {showCenterMarker && centerMarkerConfig && (
                               <CenterMarkerShape
                                 pos={centerMarkerPos}

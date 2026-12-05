@@ -1,4 +1,4 @@
-import { FolderMark } from '../components/ui/AppProperties';
+import { FolderMark } from '../types/library';
 
 export type FolderMarks = Record<string, FolderMark>;
 

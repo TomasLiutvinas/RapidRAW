@@ -4,8 +4,6 @@ import {
   ChevronRight,
   ChevronUp,
   ChevronDown,
-  Search,
-  X,
   Album as AlbumIcon,
   Plus,
   Plane,
@@ -26,34 +24,43 @@ import {
   FolderPlus,
   RefreshCw,
   Menu,
+  Clapperboard,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { memo, useState, useMemo, useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import Text from '../../ui/Text';
+import PanelHeader from '../../ui/PanelHeader';
+import SearchField from '../../ui/SearchField';
 import TargetAlbumShortcut from '../../ui/TargetAlbumShortcut';
 import { TextColors, TextVariants, TextWeights } from '../../../types/typography';
 import { useShallow } from 'zustand/react/shallow';
 import { useLibraryStore } from '../../../store/useLibraryStore';
 import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useUIStore } from '../../../store/useUIStore';
-import { AlbumItem, AlbumGroup, Album, Invokes, FolderTreeSort, SortDirection } from '../../ui/AppProperties';
+import { AlbumItem, AlbumGroup, Album, SortDirection, type FolderNode } from '../../../types/library';
+import { Invokes } from '../../../types/invokes';
+import { FolderTreeSort } from '../../../types/settings';
 import { useLibraryActions } from '../../../hooks/useLibraryActions';
+import { useShortcut } from '../../../hooks/useShortcuts';
+import { useContextMenu } from '../../../context/ContextMenuContext';
+import type { ShortcutAction } from '../../../utils/keyboardUtils';
+import {
+  folderOf,
+  newVideoProject,
+  openProjectFile,
+  openProjectSwitcher,
+  prefetchRecentProjects,
+  projectDropMedia,
+  recentProjectMenu,
+  useCurrentProjectPath,
+  useRecentProjects,
+  useVideoAvailable,
+} from '../../../store/videoIntegration';
 import ImmichSection from '../../immich/ImmichSection';
-
-export interface FolderTree {
-  children: FolderTree[];
-  isDir: boolean;
-  name: string;
-  path: string;
-  imageCount?: number;
-  hasSubdirs?: boolean;
-  modified?: number;
-  created?: number;
-}
 
 interface FolderTreeProps {
   isResizing: boolean;
@@ -73,7 +80,7 @@ interface TreeNodeProps {
   sectionId: string;
   expandedFolders: Set<string>;
   isExpanded: boolean;
-  node: FolderTree;
+  node: FolderNode;
   onContextMenu(event: any, path: string, isPinned?: boolean): void;
   onFolderSelect(folder: string): void;
   onToggle(path: string): void;
@@ -104,7 +111,14 @@ const ALBUM_ICONS: Record<string, typeof Folder> = {
   briefcase: Briefcase,
 };
 
-const filterTree = (node: FolderTree | null, query: string): FolderTree | null => {
+const NO_PINNED_FOLDERS: string[] = [];
+const NO_FOLDER_ICONS: Record<string, string> = {};
+const DEFAULT_OPEN_SECTIONS = ['current'];
+const PROJECTS_SECTION = 'recentProjects';
+const PROJECTS_SHOWN = 8;
+const DEFAULT_FOLDER_TREE_SORT: FolderTreeSort = { key: 'name', order: SortDirection.Ascending };
+
+const filterTree = (node: FolderNode | null, query: string): FolderNode | null => {
   if (!node) {
     return null;
   }
@@ -117,8 +131,8 @@ const filterTree = (node: FolderTree | null, query: string): FolderTree | null =
   }
 
   const filteredChildren = node.children
-    .map((child: FolderTree) => filterTree(child, query))
-    .filter((child: FolderTree | null): child is FolderTree => child !== null);
+    .map((child: FolderNode) => filterTree(child, query))
+    .filter((child: FolderNode | null): child is FolderNode => child !== null);
 
   if (isMatch || filteredChildren.length > 0) {
     return { ...node, children: filteredChildren };
@@ -127,10 +141,10 @@ const filterTree = (node: FolderTree | null, query: string): FolderTree | null =
   return null;
 };
 
-const getAutoExpandedPaths = (node: FolderTree, paths: Set<string>) => {
+const getAutoExpandedPaths = (node: FolderNode, paths: Set<string>) => {
   if (node.children && node.children.length > 0) {
     paths.add(node.path);
-    node.children.forEach((child: FolderTree) => getAutoExpandedPaths(child, paths));
+    node.children.forEach((child: FolderNode) => getAutoExpandedPaths(child, paths));
   }
 };
 
@@ -164,7 +178,7 @@ const getAutoExpandedAlbumGroups = (node: AlbumItem, groups: Set<string>) => {
   }
 };
 
-const sortFolderTree = (nodes: FolderTree[], sort: FolderTreeSort): FolderTree[] => {
+const sortFolderTree = (nodes: FolderNode[], sort: FolderTreeSort): FolderNode[] => {
   if (!nodes) return [];
   const sorted = [...nodes].sort((a, b) => {
     let comparison = 0;
@@ -271,7 +285,7 @@ function FolderOptionsMenu({
                 return (
                   <button
                     key={opt.key}
-                    className="w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-3 justify-between transition-colors duration-150 text-text-primary hover:bg-bg-primary"
+                    className="w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-3 justify-between transition-colors duration-150 text-text-primary hover:bg-menu-hover"
                     onClick={() => {
                       if (sort.key !== opt.key) {
                         onChange({ key: opt.key as any, order: sort.order });
@@ -289,7 +303,7 @@ function FolderOptionsMenu({
               })}
               <div className="h-px bg-text-secondary/20 my-1 mx-2" />
               <button
-                className="w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-3 justify-between transition-colors duration-150 text-text-primary hover:bg-bg-primary"
+                className="w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-3 justify-between transition-colors duration-150 text-text-primary hover:bg-menu-hover"
                 onClick={() => {
                   onAddFolder();
                   setIsOpen(false);
@@ -303,7 +317,7 @@ function FolderOptionsMenu({
               </button>
 
               <button
-                className="w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-3 justify-between transition-colors duration-150 text-text-primary hover:bg-bg-primary"
+                className="w-full text-left px-3 py-2 text-sm rounded-md flex items-center gap-3 justify-between transition-colors duration-150 text-text-primary hover:bg-menu-hover"
                 onClick={() => {
                   onRefresh();
                   setIsOpen(false);
@@ -327,33 +341,80 @@ function SectionHeader({
   title,
   isOpen,
   onToggle,
+  action,
   help,
   helpHint,
 }: {
   title: string;
   isOpen: boolean;
   onToggle: () => void;
+  action?: ReactNode;
   help?: string;
   helpHint?: string;
 }) {
   return (
+    <div className="flex items-center">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        data-ctrl-tooltip={help}
+        className="flex items-center justify-between w-full px-1 py-1.5 cursor-pointer group rounded-md hover:bg-surface/30 transition-colors"
+        onClick={onToggle}
+      >
+        <Text as="span" variant={TextVariants.small} weight={TextWeights.bold} className="flex items-center min-w-0">
+          <span className="p-0.5">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+          <span className="ml-1 uppercase tracking-wider select-none truncate">{title}</span>
+        </Text>
+        {helpHint && (
+          <kbd className="mr-2 rounded border border-text-secondary/25 px-1 text-[10px] text-text-secondary opacity-0 group-hover:opacity-100">
+            {helpHint}
+          </kbd>
+        )}
+      </button>
+      {action}
+    </div>
+  );
+}
+
+function SectionAction({ label, onClick, shortcut }: { label: string; onClick(): void; shortcut?: ShortcutAction }) {
+  const shortcutProps = useShortcut(shortcut);
+  return (
     <button
-      type="button"
-      aria-expanded={isOpen}
-      data-ctrl-tooltip={help}
-      className="flex items-center justify-between w-full px-1 py-1.5 cursor-pointer group rounded-md hover:bg-surface/30 transition-colors"
-      onClick={onToggle}
+      className="p-0.5 rounded-md text-text-secondary hover:text-text-primary hover:bg-surface transition opacity-0 group-hover/sources:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      data-tooltip={label}
+      aria-label={label}
+      {...shortcutProps}
     >
-      <Text as="span" variant={TextVariants.small} weight={TextWeights.bold} className="flex items-center min-w-0">
-        <span className="p-0.5">{isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
-        <span className="ml-1 uppercase tracking-wider select-none truncate">{title}</span>
-      </Text>
-      {helpHint && (
-        <kbd className="mr-2 rounded border border-text-secondary/25 px-1 text-[10px] text-text-secondary opacity-0 group-hover:opacity-100">
-          {helpHint}
-        </kbd>
-      )}
+      <Plus size={14} />
     </button>
+  );
+}
+
+const rowClassName = (isSelected: boolean, isDropTarget: boolean) =>
+  clsx('flex items-center gap-2 p-1.5 rounded-md transition-colors cursor-pointer', {
+    'bg-surface': isSelected && !isDropTarget,
+    'hover:bg-card-active': !isSelected && !isDropTarget,
+    'bg-accent/20': isDropTarget,
+  });
+
+function RowIcon({ icon: Icon, iconKey }: { icon: React.ElementType; iconKey: string }) {
+  return (
+    <AnimatePresence mode="wait" initial={false}>
+      <motion.div
+        key={iconKey}
+        initial={{ opacity: 0, scale: 0.5 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.5 }}
+        transition={{ duration: 0.15 }}
+        className="absolute flex items-center justify-center"
+      >
+        <Icon size={16} />
+      </motion.div>
+    </AnimatePresence>
   );
 }
 
@@ -416,7 +477,7 @@ function AlbumTreeNode({
     isOver &&
     (isGroup ? active?.data.current?.type === 'album-item' && active.data.current.id !== item.id : isImageDrag);
 
-  let ItemIcon = isGroup ? (isExpanded ? FolderOpen : Folder) : AlbumIcon;
+  let ItemIcon: React.ElementType = isGroup ? (isExpanded ? FolderOpen : Folder) : AlbumIcon;
   if (item.icon && ALBUM_ICONS[item.icon]) {
     ItemIcon = ALBUM_ICONS[item.icon];
   }
@@ -447,18 +508,7 @@ function AlbumTreeNode({
         onContextMenu={(e) => onContextMenu(e, item)}
       >
         <div className="relative w-5 h-5 flex items-center justify-center p-0.5 rounded-sm text-text-secondary shrink-0">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={iconKey}
-              initial={{ opacity: 0, scale: 0.5 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.5 }}
-              transition={{ duration: 0.15 }}
-              className="absolute flex items-center justify-center"
-            >
-              <ItemIcon size={16} />
-            </motion.div>
-          </AnimatePresence>
+          <RowIcon icon={ItemIcon} iconKey={iconKey} />
         </div>
 
         <span onDoubleClick={() => isGroup && onToggle(item.id)} className="min-w-0 flex-1 select-none">
@@ -538,7 +588,71 @@ function AlbumTreeNode({
   );
 }
 
-function TreeNode({
+function ProjectRow({
+  path,
+  name,
+  isActive,
+  isLayoutDragging,
+}: {
+  path: string;
+  name: string;
+  isActive: boolean;
+  isLayoutDragging: boolean;
+}) {
+  const { showContextMenu } = useContextMenu();
+  const { setNodeRef, isOver, active } = useDroppable({
+    id: `project-${path}`,
+    data: { type: 'video-project', path },
+    disabled: isLayoutDragging,
+  });
+  const isDropTarget = isOver && projectDropMedia(active).length > 0;
+
+  return (
+    <Text as="div" color={TextColors.primary} weight={TextWeights.medium}>
+      <div
+        ref={setNodeRef}
+        className={rowClassName(isActive, isDropTarget)}
+        onClick={() => void openProjectFile(path)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          showContextMenu(e.clientX, e.clientY, recentProjectMenu(path));
+        }}
+        data-tooltip={folderOf(path)}
+      >
+        <div className="relative w-5 h-5 flex items-center justify-center p-0.5 rounded-sm text-text-secondary shrink-0">
+          <RowIcon icon={isDropTarget ? MoveRight : Clapperboard} iconKey={isDropTarget ? 'drop-target' : 'project'} />
+        </div>
+        <span className="min-w-0 flex-1 select-none">
+          <span className="block truncate">{name}</span>
+        </span>
+        <div className="w-5 h-5 shrink-0" aria-hidden="true" />
+      </div>
+    </Text>
+  );
+}
+
+function MoreProjectsRow() {
+  const { t } = useTranslation();
+  const shortcut = useShortcut('open_recent_project');
+  return (
+    <Text as="div" color={TextColors.secondary} weight={TextWeights.medium}>
+      <div
+        className={rowClassName(false, false)}
+        onClick={openProjectSwitcher}
+        data-tooltip={t('video.project.openRecent')}
+        {...shortcut}
+      >
+        <div className="w-5 h-5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1 select-none">
+          <span className="block truncate">{t('video.project.more')}</span>
+        </span>
+      </div>
+    </Text>
+  );
+}
+
+const TreeNode = memo(function TreeNode({
   sectionId,
   expandedFolders,
   isExpanded,
@@ -603,7 +717,7 @@ function TreeNode({
   };
 
   const currentFolderIconKey = folderIcons[node.path];
-  let ResolvedIcon = isOpen ? FolderOpen : Folder;
+  let ResolvedIcon: React.ElementType = isOpen ? FolderOpen : Folder;
 
   if (currentFolderIconKey && ALBUM_ICONS[currentFolderIconKey]) {
     ResolvedIcon = ALBUM_ICONS[currentFolderIconKey];
@@ -619,11 +733,7 @@ function TreeNode({
     <Text as="div" color={TextColors.primary} weight={TextWeights.medium}>
       <div
         ref={setNodeRef}
-        className={clsx('flex items-center gap-2 p-1.5 rounded-md transition-colors cursor-pointer', {
-          'bg-surface': isSelected && !isDropTarget,
-          'hover:bg-card-active': !isSelected && !isDropTarget,
-          'bg-accent/20': isDropTarget,
-        })}
+        className={rowClassName(isSelected, isDropTarget)}
         onClick={handleNameClick}
         onContextMenu={(e: any) => onContextMenu(e, node.path, isPinned)}
       >
@@ -636,18 +746,7 @@ function TreeNode({
           )}
           onClick={handleFolderIconClick}
         >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={iconKey}
-              initial={{ opacity: 0, scale: 0.5 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.5 }}
-              transition={{ duration: 0.15 }}
-              className="absolute flex items-center justify-center"
-            >
-              <ResolvedIcon size={16} />
-            </motion.div>
-          </AnimatePresence>
+          <RowIcon icon={ResolvedIcon} iconKey={iconKey} />
         </div>
 
         <span onDoubleClick={handleNameDoubleClick} className="min-w-0 flex-1 select-none">
@@ -727,9 +826,9 @@ function TreeNode({
       </AnimatePresence>
     </Text>
   );
-}
+});
 
-export default function FolderTree({
+function FolderTree({
   isResizing,
   onContextMenu,
   onAlbumContextMenu,
@@ -751,6 +850,9 @@ export default function FolderTree({
   );
 
   const isLayoutDragging = useUIStore((state) => !!state.activeLayoutDragItem);
+  const isVideoAvailable = useVideoAvailable();
+  const recentProjects = useRecentProjects();
+  const openProjectPath = useCurrentProjectPath();
 
   const {
     folderTrees,
@@ -780,17 +882,21 @@ export default function FolderTree({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isHovering, setIsHovering] = useState(false);
-  const pinnedFolders = appSettings?.pinnedFolders || [];
-  const openSections = appSettings?.openTreeSections ?? ['current'];
+  const pinnedFolders = appSettings?.pinnedFolders || NO_PINNED_FOLDERS;
+  const openSections = appSettings?.openTreeSections ?? DEFAULT_OPEN_SECTIONS;
   const showImageCounts = appSettings?.enableFolderImageCounts ?? false;
-  const folderIcons = appSettings?.folderIcons || {};
-  const folderTreeSort: FolderTreeSort = appSettings?.folderTreeSort || { key: 'name', order: SortDirection.Ascending };
+  const folderIcons = appSettings?.folderIcons || NO_FOLDER_ICONS;
+  const folderTreeSort: FolderTreeSort = appSettings?.folderTreeSort || DEFAULT_FOLDER_TREE_SORT;
 
   const { refreshAllFolderTrees } = useLibraryActions();
 
   useEffect(() => {
     invoke(Invokes.GetAlbums).then((res: any) => useLibraryStore.getState().setLibrary({ albumTree: res }));
   }, []);
+
+  useEffect(() => {
+    if (isVideoAvailable) prefetchRecentProjects();
+  }, [isVideoAvailable]);
 
   useEffect(() => {
     const refreshCounts = () => {
@@ -838,7 +944,7 @@ export default function FolderTree({
   const filteredPinnedTrees = useMemo(() => {
     let base = pinnedFolderTrees;
     if (isSearching) {
-      base = base.map((pinnedTree) => filterTree(pinnedTree, trimmedQuery)).filter((t): t is FolderTree => t !== null);
+      base = base.map((pinnedTree) => filterTree(pinnedTree, trimmedQuery)).filter((t): t is FolderNode => t !== null);
     }
     return sortFolderTree(base, folderTreeSort);
   }, [pinnedFolderTrees, trimmedQuery, isSearching, folderTreeSort]);
@@ -858,7 +964,9 @@ export default function FolderTree({
   const filteredAlbumTree = useMemo(() => {
     let base = albumTree;
     if (isSearching) {
-      base = base.map((item) => filterAlbumTree(item, trimmedQuery)).filter((item) => item !== null);
+      base = base
+        .map((item: any) => filterAlbumTree(item, trimmedQuery))
+        .filter((t: AlbumItem | null): t is AlbumItem => t !== null);
     }
     return base;
   }, [albumTree, trimmedQuery, isSearching]);
@@ -874,11 +982,19 @@ export default function FolderTree({
     return new Set([...expandedAlbumGroups, ...searchAutoExpandedAlbumGroups]);
   }, [expandedAlbumGroups, searchAutoExpandedAlbumGroups]);
 
+  const visibleProjects = useMemo(() => {
+    if (!isVideoAvailable) return [];
+    if (!isSearching) return recentProjects;
+    const query = trimmedQuery.toLowerCase();
+    return recentProjects.filter((project) => project.name.toLowerCase().includes(query));
+  }, [isVideoAvailable, recentProjects, isSearching, trimmedQuery]);
+
   useEffect(() => {
     if (isSearching && appSettings) {
       const hasPinnedResults = filteredPinnedTrees && filteredPinnedTrees.length > 0;
       const hasBaseResults = filteredTrees && filteredTrees.length > 0;
       const hasAlbumResults = filteredAlbumTree && filteredAlbumTree.length > 0;
+      const hasProjectResults = visibleProjects.length > 0;
 
       const newSections = [...openSections];
       let changed = false;
@@ -897,6 +1013,10 @@ export default function FolderTree({
           changed = true;
         }
       }
+      if (hasProjectResults && !newSections.includes(PROJECTS_SECTION)) {
+        newSections.push(PROJECTS_SECTION);
+        changed = true;
+      }
 
       if (changed) {
         handleSettingsChange({ ...appSettings, openTreeSections: newSections });
@@ -907,6 +1027,7 @@ export default function FolderTree({
     filteredTrees,
     filteredPinnedTrees,
     filteredAlbumTree,
+    visibleProjects,
     openSections,
     handleSettingsChange,
     appSettings,
@@ -918,61 +1039,51 @@ export default function FolderTree({
     id: 'albums-root',
     data: { type: 'album-group', id: null },
   });
+  const isProjectsOpen = openSections.includes(PROJECTS_SECTION);
 
   const hasVisiblePinnedTrees = filteredPinnedTrees && filteredPinnedTrees.length > 0;
-  const hasVisibleAlbums = filteredAlbumTree && filteredAlbumTree.length > 0;
+  const hasVisibleAlbums = filteredAlbumTree.length > 0;
+  const hasVisibleProjects = visibleProjects.length > 0;
 
   return (
     <div
       className={clsx(
-        'relative bg-bg-secondary rounded-lg shrink-0 flex flex-col h-full',
+        'group/sources relative bg-bg-secondary rounded-lg shrink-0 flex flex-col h-full',
         !isResizing && 'transition-[width] duration-300 ease-in-out',
       )}
       style={style}
-      onMouseEnter={() => setIsHovering(true)}
+      onMouseEnter={() => {
+        setIsHovering(true);
+        if (isVideoAvailable) prefetchRecentProjects();
+      }}
       onMouseLeave={() => setIsHovering(false)}
     >
-      <div className="p-3 flex justify-between items-center shrink-0 border-b border-surface">
-        <Text variant={TextVariants.title}>{t('library.folders.sourcesTitle')}</Text>
-        <div className="flex items-center gap-1">
-          <button
-            className="p-1.5 rounded-full hover:bg-surface transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-text-secondary hover:text-text-primary"
-            disabled={navIndex <= 0}
-            onClick={onNavBack}
-            data-tooltip={t('library.folders.tooltips.navBack')}
-          >
-            <ArrowLeft size={16} />
-          </button>
-          <button
-            className="p-1.5 rounded-full hover:bg-surface transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-text-secondary hover:text-text-primary"
-            disabled={navIndex >= navHistory.length - 1}
-            onClick={onNavForward}
-            data-tooltip={t('library.folders.tooltips.navForward')}
-          >
-            <ArrowRight size={16} />
-          </button>
-        </div>
-      </div>
+      <PanelHeader title={t('library.folders.sourcesTitle')}>
+        <button
+          className="p-1.5 rounded-full hover:bg-surface transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-text-secondary hover:text-text-primary"
+          disabled={navIndex <= 0}
+          onClick={onNavBack}
+          data-tooltip={t('library.folders.tooltips.navBack')}
+        >
+          <ArrowLeft size={16} />
+        </button>
+        <button
+          className="p-1.5 rounded-full hover:bg-surface transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-text-secondary hover:text-text-primary"
+          disabled={navIndex >= navHistory.length - 1}
+          onClick={onNavForward}
+          data-tooltip={t('library.folders.tooltips.navForward')}
+        >
+          <ArrowRight size={16} />
+        </button>
+      </PanelHeader>
       <div className="p-2 flex flex-col flex-1 min-h-0">
         <div className="pt-1 pb-2 flex items-center gap-1">
-          <div className="relative flex-1 min-w-0">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary" />
-            <input
-              type="text"
-              placeholder={t('library.folders.searchPlaceholder')}
+          <div className="flex-1 min-w-0">
+            <SearchField
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-9 bg-surface border border-transparent rounded-md pl-9 pr-8 py-2 text-sm focus:outline-hidden truncate"
+              onChange={setSearchQuery}
+              placeholder={t('library.folders.searchPlaceholder')}
             />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-card-active"
-                data-tooltip={t('library.folders.tooltips.clearSearch')}
-              >
-                <X size={16} className="text-text-secondary" />
-              </button>
-            )}
           </div>
 
           <FolderOptionsMenu
@@ -1133,7 +1244,7 @@ export default function FolderTree({
                           {items.length === 0 && !isSearching && (
                             <motion.div layout="position">
                               <Text variant={TextVariants.small} className="p-2 text-center">
-                                {t(isEditing ? 'editingSets.empty' : 'library.folders.albumsEmpty')}
+                                {t(isEditing ? 'editingSets.empty' : 'library.folders.noAlbums')}
                               </Text>
                             </motion.div>
                           )}
@@ -1144,6 +1255,62 @@ export default function FolderTree({
                 </div>
               );
             })}
+
+            {hasVisibleProjects && (
+              <>
+                <div>
+                  <SectionHeader
+                    title={t('library.folders.sections.recentProjects')}
+                    isOpen={isProjectsOpen}
+                    onToggle={() => toggleSection(PROJECTS_SECTION)}
+                    action={
+                      <SectionAction
+                        label={t('contextMenus.library.newVideoProject')}
+                        onClick={newVideoProject}
+                        shortcut="new_video_project"
+                      />
+                    }
+                  />
+                </div>
+                <AnimatePresence>
+                  {isProjectsOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="pt-1 pb-2">
+                        <AnimatePresence>
+                          {visibleProjects.slice(0, PROJECTS_SHOWN).map((project) => (
+                            <motion.div
+                              key={`projects-${project.path}`}
+                              initial={{ opacity: 0, height: 0, x: -15 }}
+                              animate={{ opacity: 1, height: 'auto', x: 0 }}
+                              exit={{ opacity: 0, height: 0, x: -15, overflow: 'hidden' }}
+                              transition={{ duration: 0.2 }}
+                              layout="position"
+                            >
+                              <ProjectRow
+                                path={project.path}
+                                name={project.name}
+                                isActive={project.path === openProjectPath}
+                                isLayoutDragging={isLayoutDragging}
+                              />
+                            </motion.div>
+                          ))}
+                        </AnimatePresence>
+                        {visibleProjects.length > PROJECTS_SHOWN && (
+                          <motion.div layout="position">
+                            <MoreProjectsRow />
+                          </motion.div>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </>
+            )}
 
             <ImmichSection
               header={
@@ -1169,6 +1336,7 @@ export default function FolderTree({
                     helpHint={t('library.folders.sectionHelp.hint')}
                     isOpen={isCurrentOpen}
                     onToggle={() => toggleSection('current')}
+                    action={<SectionAction label={t('library.folders.addFolder')} onClick={onOpenFolder} />}
                   />
                 </div>
                 <AnimatePresence initial={false}>
@@ -1218,33 +1386,6 @@ export default function FolderTree({
                             </motion.div>
                           ))}
                         </AnimatePresence>
-
-                        <AnimatePresence initial={false}>
-                          {isHovering && !isSearching && (
-                            <motion.div
-                              layout="position"
-                              initial={{ opacity: 0, height: 0, overflow: 'hidden' }}
-                              animate={{ opacity: 1, height: 'auto', overflow: 'hidden' }}
-                              exit={{ opacity: 0, height: 0, overflow: 'hidden' }}
-                              transition={{ duration: 0.2 }}
-                            >
-                              <Text
-                                as="div"
-                                weight={TextWeights.medium}
-                                className="flex items-center gap-2 p-2 mt-1 rounded-md transition-colors transition-opacity opacity-70 hover:opacity-100 hover:bg-card-active cursor-pointer hover:text-text-primary"
-                                onClick={(e: React.MouseEvent) => {
-                                  e.stopPropagation();
-                                  onOpenFolder();
-                                }}
-                              >
-                                <div className="relative w-4 h-4 ml-1 shrink-0 flex items-center justify-center">
-                                  <Plus size={16} />
-                                </div>
-                                <span className="select-none">{t('library.folders.addFolder')}</span>
-                              </Text>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
                       </div>
                     </motion.div>
                   )}
@@ -1252,9 +1393,11 @@ export default function FolderTree({
               </>
             )}
 
-            {!filteredTrees?.length && !hasVisiblePinnedTrees && !hasVisibleAlbums && isSearching && (
-              <Text className="p-2 text-center">{t('library.folders.noFoldersFound')}</Text>
-            )}
+            {!filteredTrees?.length &&
+              !hasVisiblePinnedTrees &&
+              !hasVisibleAlbums &&
+              !hasVisibleProjects &&
+              isSearching && <Text className="p-2 text-center">{t('library.folders.noFoldersFound')}</Text>}
 
             {folderTrees.length === 0 && pinnedFolderTrees.length === 0 && !isSearching && (
               <div className="pt-1">
@@ -1271,3 +1414,5 @@ export default function FolderTree({
     </div>
   );
 }
+
+export default memo(FolderTree);

@@ -7,7 +7,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { useUIStore } from '../../store/useUIStore';
 import { useLibraryActions } from '../../hooks/useLibraryActions';
 import { getShortcutLabel } from '../../utils/keyboardUtils';
-import type { Album } from './AppProperties';
+import type { Album } from '../../types/library';
 
 export default function TargetAlbumShortcut({ album }: { album: Album }) {
   const { t } = useTranslation();

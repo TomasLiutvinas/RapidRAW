@@ -1,4 +1,4 @@
-import { AppSettings } from '../components/ui/AppProperties';
+import { AppSettings } from '../types/settings';
 
 const WHEEL_ZOOM_SENSITIVITY = 0.0003;
 const MAX_WHEEL_ZOOM_EXPONENT = 0.04;

@@ -1,7 +1,7 @@
 //! Copy-only camera ingestion, separate from the photo renderer (videos are archived, not edited).
 use crate::{
-    file_management::ensure_card_writable,
-    formats::{is_raw_file, is_supported_image_file},
+    decode::formats::{is_raw_file, is_supported_image_file},
+    library::card::ensure_card_writable,
 };
 use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
@@ -272,7 +272,7 @@ fn capture_date(path: &Path, file_stamp: &Stamp) -> (DateTime<Local>, bool) {
     let embedded = if media_kind(path) == Some("video") {
         video_date(path)
     } else {
-        crate::exif_processing::try_get_embedded_creation_date(path)
+        crate::metadata::exif_processing::try_get_embedded_creation_date(path)
     };
     let fallback = embedded.is_none();
     (
@@ -507,7 +507,7 @@ pub async fn camera_import_scan(
             if let Some(parent) = cache_path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            let _ = crate::file_management::write_file_atomic(&cache_path, &bytes);
+            let _ = crate::library::file_ops::write_file_atomic(&cache_path, &bytes);
         }
         let plan = outcome?;
         let mut plans = PLANS.lock().map_err(|e| e.to_string())?;
@@ -580,7 +580,7 @@ fn copy_one(file: &PlannedFile, source_root: &Path, destination: &Path) -> Resul
         filetime::FileTime::from_system_time(file.source_stamp.modified),
     )
     .map_err(|e| e.to_string())?;
-    crate::file_management::sync_file(temp.as_file()).map_err(|e| e.to_string())?;
+    crate::library::file_ops::sync_file(temp.as_file()).map_err(|e| e.to_string())?;
     check_cancelled()?;
     temp.persist_noclobber(&target)
         .map_err(|e| format!("Could not save {}: {}", target.display(), e.error))?;

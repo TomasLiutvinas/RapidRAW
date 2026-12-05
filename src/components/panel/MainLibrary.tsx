@@ -6,6 +6,7 @@ import {
   Folder,
   FolderInput,
   Home,
+  Images,
   Loader2,
   LibraryBig,
   FolderPlus,
@@ -27,32 +28,31 @@ import CameraImportButton from '../ui/CameraImportButton';
 import { ThemeProps, THEMES, DEFAULT_THEME_ID } from '../../utils/themes';
 import {
   AppSettings,
-  ImageFile,
   LibraryViewMode,
   ThumbnailSize,
   ThumbnailAspectRatio,
-  RawStatus,
-  SortDirection,
-  EditedStatus,
-  FlagStatus,
   LibraryDisplayMode,
-} from '../ui/AppProperties';
+  THUMBNAIL_SIZE_STEPS,
+} from '../../types/settings';
+import { ImageFile, RawStatus, EditedStatus, FlagStatus, SortDirection } from '../../types/library';
 import { GroupBadgeInfo, GroupId } from '../../utils/imageGrouping';
-import { ImportState, Status } from '../ui/ExportImportProperties';
+import { ImportState, Status } from '../../types/export';
 import Text from '../ui/Text';
 import { TextColors, TextVariants, TextWeights } from '../../types/typography';
 import { getViewSortCriteria, useLibraryStore } from '../../store/useLibraryStore';
 import { Job, useProcessStore } from '../../store/useProcessStore';
 import { useUIStore } from '../../store/useUIStore';
+import { useShortcut } from '../../hooks/useShortcuts';
 import SettingsPanel from './SettingsPanel';
 
 import LibraryGrid from './library/LibraryGrid';
+import { JobsMenu } from './library/JobsMenu';
 import { pickAlbumFiles } from '../../hooks/useLibraryActions';
 import { findAlbum } from '../../utils/albums';
 import { getOrderFolder } from '../../utils/filenameOrder';
 import ArrangeAlbumModal from '../modals/ArrangeAlbumModal';
 import EditingSetBar from './library/EditingSetBar';
-import { FileTypeFilterSwitch, JobsMenu, SearchInput, ViewOptionsDropdown } from './library/LibraryHeader';
+import { FileTypeFilterSwitch, SearchInput, ViewOptionsDropdown } from './library/LibraryHeader';
 
 export interface ColumnWidths {
   thumbnail: number;
@@ -186,6 +186,7 @@ function ThumbnailProgressCount() {
 
 export default function MainLibrary(props: MainLibraryProps) {
   const { t } = useTranslation();
+  const settingsShortcut = useShortcut('open_settings');
   const setUI = useUIStore((state) => state.setUI);
   const [appVersion, setAppVersion] = useState('');
   const [isUpdateAvailable, setIsUpdateAvailable] = useState(false);
@@ -222,6 +223,8 @@ export default function MainLibrary(props: MainLibraryProps) {
   const searchCriteria = useLibraryStore((state) => state.searchCriteria);
   const activeView = useUIStore((state) => state.activeView);
   const setLibrary = useLibraryStore((state) => state.setLibrary);
+  const hasUnfilteredImages = useLibraryStore((state) => state.imageList.length > 0);
+  const isAlbumOpen = useLibraryStore((state) => state.activeAlbumId !== null);
   const sortCriteria = useLibraryStore(getViewSortCriteria);
   const activeAlbumId = useLibraryStore((state) => state.activeAlbumId);
   const orderDraft = useLibraryStore((state) => state.photoOrderDraft);
@@ -341,15 +344,6 @@ export default function MainLibrary(props: MainLibraryProps) {
       { key: FlagStatus.Picked, label: t('library.filters.flag.picked') },
       { key: FlagStatus.ExcludeRejected, label: t('library.filters.flag.excludeRejected') },
       { key: FlagStatus.Rejected, label: t('library.filters.flag.rejected') },
-    ],
-    [t],
-  );
-
-  const translatedThumbnailSizeOptions = useMemo(
-    () => [
-      { id: ThumbnailSize.Small, label: t('library.thumbnailSize.small'), size: 160 },
-      { id: ThumbnailSize.Medium, label: t('library.thumbnailSize.medium'), size: 240 },
-      { id: ThumbnailSize.Large, label: t('library.thumbnailSize.large'), size: 320 },
     ],
     [t],
   );
@@ -568,6 +562,7 @@ export default function MainLibrary(props: MainLibraryProps) {
                           size="lg"
                           aria-label={t('settings.general.title')}
                           data-tooltip={t('settings.general.title')}
+                          {...settingsShortcut}
                           variant="ghost"
                         >
                           <Settings size={20} />
@@ -624,7 +619,7 @@ export default function MainLibrary(props: MainLibraryProps) {
                             }`}
                             onClick={() => {
                               if (isUpdateAvailable) {
-                                open('https://github.com/CyberTimon/RapidRAW/releases/latest');
+                                open('https://www.getrapidraw.com/download');
                               }
                             }}
                             data-tooltip={
@@ -775,7 +770,7 @@ export default function MainLibrary(props: MainLibraryProps) {
                   setLibraryViewMode={props.setLibraryViewMode}
                   thumbnailSize={props.thumbnailSize}
                   thumbnailAspectRatio={props.thumbnailAspectRatio}
-                  thumbnailSizeOptions={translatedThumbnailSizeOptions}
+                  thumbnailSizeOptions={THUMBNAIL_SIZE_STEPS}
                   thumbnailAspectRatioOptions={translatedThumbnailAspectRatioOptions}
                   ratingFilterOptions={translatedRatingFilterOptions}
                   rawStatusOptions={translatedRawStatusOptions}
@@ -944,11 +939,13 @@ export default function MainLibrary(props: MainLibraryProps) {
           <LibraryGrid
             {...props}
             imageList={displayingImages}
-            libraryViewMode={sequence || sortCriteria.key === 'album_order' ? LibraryViewMode.Flat : props.libraryViewMode}
+            libraryViewMode={
+              sequence || sortCriteria.key === 'album_order' ? LibraryViewMode.Flat : props.libraryViewMode
+            }
             libraryDisplayMode={libraryDisplayMode}
             sequencePositions={sequencePositions}
             selectionModeActive={selectionModeActive}
-            thumbnailSizeOptions={translatedThumbnailSizeOptions}
+            thumbnailSizeOptions={THUMBNAIL_SIZE_STEPS}
           />
         )
       ) : props.aiTaggingJob || props.aiModelDownloadStatus || props.importState.status === Status.Importing ? (
@@ -973,6 +970,8 @@ export default function MainLibrary(props: MainLibraryProps) {
           </Text>
           <Text className="mt-2">{t('library.status.moment')}</Text>
         </div>
+      ) : props.isLoading ? (
+        <div className="flex-1" onContextMenu={props.onEmptyAreaContextMenu} />
       ) : !props.hasUnfilteredImages && activeAlbum ? (
         <div className="flex-1 flex flex-col items-center justify-center px-4 text-center">
           <Text variant={TextVariants.heading} color={TextColors.secondary}>
@@ -1016,8 +1015,18 @@ export default function MainLibrary(props: MainLibraryProps) {
         </div>
       ) : (
         <div className="flex-1 flex flex-col items-center justify-center" onContextMenu={props.onEmptyAreaContextMenu}>
-          <SlidersHorizontal className="h-12 w-12 mb-4 text-text-secondary" />
-          <Text>{t('library.filters.noMatch')}</Text>
+          {hasUnfilteredImages ? (
+            <SlidersHorizontal className="h-12 w-12 mb-4 text-text-secondary" />
+          ) : (
+            <Images className="h-12 w-12 mb-4 text-text-secondary" />
+          )}
+          <Text>
+            {hasUnfilteredImages
+              ? t('library.filters.noMatch')
+              : isAlbumOpen
+                ? t('library.grid.emptyAlbum')
+                : t('library.grid.emptyFolder')}
+          </Text>
         </div>
       )}
       {props.isAndroid && (

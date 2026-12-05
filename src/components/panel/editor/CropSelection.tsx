@@ -3,7 +3,7 @@ import ReactCrop, { type Crop, type PercentCrop } from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
 import './CropSelection.css';
 import type { CropChangeOptions } from '../../../utils/cropUtils';
-import type { OverlayMode } from '../right/CropPanel';
+import type { OverlayMode } from '../../../types/editor';
 import CompositionOverlays from './overlays/CompositionOverlays';
 
 interface CropSelectionProps {
