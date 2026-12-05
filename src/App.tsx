@@ -2,7 +2,6 @@ import { type PointerEvent as ReactPointerEvent, useState, useEffect, useCallbac
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useCloudStore } from './store/useCloudStore';
 import { ToastContainer, toast, Slide } from 'react-toastify';
 import i18n from 'i18next';
 import {
@@ -885,7 +884,7 @@ function App() {
         case Panel.Ai:
           return <AIPanel />;
         case Panel.Presets:
-          return <PresetsPanel onNavigateToCommunity={() => setUI({ activeView: 'community' })} />;
+          return <PresetsPanel />;
         case Panel.Tethering:
           return <TetheringPanel onLibraryRefresh={handleLibraryRefresh} onImageSelect={handleImageSelect} />;
         default:
@@ -1291,10 +1290,6 @@ function App() {
 }
 
 const AppWrapper = () => {
-  useEffect(() => {
-    useCloudStore.getState().initAuth();
-  }, []);
-
   return (
     <ContextMenuProvider>
       <App />

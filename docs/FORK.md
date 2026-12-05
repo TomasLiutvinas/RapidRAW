@@ -1,7 +1,12 @@
 # RapidRAW fork maintenance
 
-This repository is a customized fork of `CyberTimon/RapidRAW`. The upstream remote is named
-`origin`; the personal fork remote is named `fork`.
+The `fork` remote points to TomasLiutvinas/RapidRAW and is the publishing destination.
+The `upstream` remote points to CyberTimon/RapidRAW and is fetched when reviewing updates.
+
+The app displays its own build version. It has no automatic update check, upstream download
+or donation links, upstream preset browser, or upstream cloud account. Existing presets,
+local AI, and the self-hosted AI Connector are available. Build scripts and optional local AI
+downloads still use published runtime and model files.
 
 The active customized branch is `main`, integrated with upstream `aa419508` on 2026-11-10
 (version 1.6.9 plus the natural filename sorting fix). The integration branch is
@@ -26,7 +31,7 @@ when a fork workflow changes or upstream adopts it.
 - The launch image is `public/personal-splash.jpg`.
 - Its credit reads **Images by Tomas Liutvinas** and links to
   `https://www.instagram.com/liutvis/`.
-- Upstream release/version information may remain attributed and linked to upstream.
+- Show the running build’s version on the welcome screen. Keep upstream update review in Git.
 
 ### Library workflow
 
@@ -108,12 +113,12 @@ disabled because `linuxdeploy` is not part of this workflow.
 3. Fetch both remotes:
 
    ```bash
-   git fetch --prune origin
+   git fetch --prune upstream
    git fetch --prune --no-prune-tags fork
    ```
 
 4. Fast-forward the fork's `main` only when `fork/main` has no unique commits.
-5. Create a new integration branch from the current customized branch and merge `origin/main`
+5. Create a new integration branch from the current customized branch and merge `upstream/main`
    with `--no-commit --no-ff`, preserving both histories.
 6. Resolve and audit overlaps in small logical groups against current upstream APIs; do not select
    entire old files merely to make conflicts disappear.
@@ -132,7 +137,7 @@ cd src-tauri && cargo fmt -- --check
 
 The repository-wide TypeScript and ESLint checks may contain upstream failures. Record their exact
 output and verify that changed files introduce no new errors; do not label all failures
-"pre-existing" without comparing against `origin/main`.
+"pre-existing" without comparing against `upstream/main`.
 
 Build the launcher binary after checks pass:
 

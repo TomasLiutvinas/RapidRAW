@@ -1,10 +1,8 @@
 import { Fragment, useEffect, useMemo, useReducer, useState } from 'react';
 import {
   ArrowLeft,
-  Cloud,
   Cpu,
   Unplug,
-  ExternalLink as ExternalLinkIcon,
   Server,
   Info,
   Trash2,
@@ -31,9 +29,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
 import clsx from 'clsx';
-import { ClerkProvider, SignIn, useClerk } from '@clerk/react';
 import { useShallow } from 'zustand/react/shallow';
-import { useCloudStore } from '../../store/useCloudStore';
 import Button from '../ui/Button';
 import ConfirmModal from '../modals/ConfirmModal';
 import Dropdown, { OptionItem } from '../ui/Dropdown';
@@ -55,8 +51,6 @@ import { DEFAULT_SPEED_EDIT_ADJUSTMENTS, SPEED_EDIT_ADJUSTMENTS } from '../../ut
 import Text from '../ui/Text';
 import { TextColors, TextVariants, TextWeights } from '../../types/typography';
 import { useOsPlatform } from '../../hooks/useOsPlatform';
-import { useCloudUsage } from '../../hooks/useCloudUsage';
-import { open } from '@tauri-apps/plugin-shell';
 import ImmichSettings from '../immich/ImmichSettings';
 import DataManagementSettings from './settings/DataManagementSettings';
 import EditInAppsSettings from './settings/EditInAppsSettings';
@@ -324,7 +318,6 @@ const AiProviderSwitch = ({ selectedProvider, onProviderChange }: AiProviderSwit
     () => [
       { id: 'cpu', label: t('settings.processing.ai.providers.cpu'), icon: Cpu },
       { id: 'ai-connector', label: t('settings.processing.ai.providers.aiConnector'), icon: Server },
-      { id: 'cloud', label: t('settings.processing.ai.providers.cloud'), icon: Cloud },
       { id: 'ai-free', label: t('settings.processing.ai.providers.aiFree'), icon: Unplug },
     ],
     [t],
@@ -391,102 +384,6 @@ const signInAppearance = {
     identityPreviewText: '!text-text-primary !font-medium',
     identityPreviewEditButtonIcon: '!text-text-secondary hover:!text-text-primary !transition-colors',
   },
-};
-
-const SignInWhenReady = () => {
-  const clerk = useClerk();
-  const [, forceRender] = useReducer((n: number) => n + 1, 0);
-
-  useEffect(() => {
-    if (clerk.loaded) {
-      forceRender();
-      return;
-    }
-    const id = window.setInterval(() => {
-      if (clerk.loaded) {
-        window.clearInterval(id);
-        forceRender();
-      }
-    }, 50);
-    return () => window.clearInterval(id);
-  }, [clerk]);
-
-  return <SignIn routing="hash" fallbackRedirectUrl="/" forceRedirectUrl="/" appearance={signInAppearance} />;
-};
-
-const CloudDashboard = () => {
-  const user = useCloudStore((s) => s.user);
-  const signOut = useCloudStore((s) => s.signOut);
-  const { t } = useTranslation();
-  const { cloudUsage, isPro } = useCloudUsage();
-
-  const quietButtonClass =
-    'bg-transparent text-text-secondary hover:text-text-primary hover:bg-surface border-none shadow-none';
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <Text variant={TextVariants.heading} className="truncate">
-            {user?.fullName || user?.primaryEmailAddress?.emailAddress}
-          </Text>
-          <Text variant={TextVariants.small} color={isPro ? TextColors.success : TextColors.error}>
-            {isPro
-              ? t('settings.processing.ai.cloud.signedIn.active')
-              : t('settings.processing.ai.cloud.signedIn.inactive')}
-          </Text>
-        </div>
-        <div className="flex gap-1 shrink-0">
-          <Button
-            variant="ghost"
-            className={quietButtonClass}
-            onClick={() => open('https://www.getrapidraw.com/dashboard')}
-          >
-            {t('settings.processing.ai.cloud.signedIn.manage')} <ExternalLinkIcon size={14} className="ml-1" />
-          </Button>
-          <Button
-            variant="ghost"
-            className={quietButtonClass}
-            onClick={async () => {
-              await signOut();
-            }}
-          >
-            {t('settings.processing.ai.cloud.signedIn.logout')}
-          </Button>
-        </div>
-      </div>
-
-      {isPro ? (
-        <div className="bg-surface p-4 rounded-md">
-          <div className="flex justify-between items-center mb-2">
-            <Text variant={TextVariants.label}>{t('settings.processing.ai.cloud.signedIn.usage')}</Text>
-            <Text variant={TextVariants.small}>
-              {t('settings.processing.ai.cloud.signedIn.usageStats', {
-                requests: cloudUsage?.requests ?? 0,
-                limit: cloudUsage?.limit ?? 200,
-              })}
-            </Text>
-          </div>
-          <div className="w-full bg-bg-primary rounded-full h-2">
-            <div
-              className="bg-accent h-2 rounded-full transition-all duration-500"
-              style={{ width: `${Math.min(100, ((cloudUsage?.requests ?? 0) / (cloudUsage?.limit ?? 200)) * 100)}%` }}
-            />
-          </div>
-        </div>
-      ) : (
-        <Text variant={TextVariants.small}>
-          {t('settings.processing.ai.cloud.signedOut.upgradeDesc')}{' '}
-          <button
-            onClick={() => open('https://www.getrapidraw.com/cloud')}
-            className="text-accent hover:underline focus:outline-none"
-          >
-            {t('settings.processing.ai.cloud.signedOut.upgradeBtn')}
-          </button>
-        </Text>
-      )}
-    </div>
-  );
 };
 
 interface CanvasInputModeSwitchProps {
@@ -594,9 +491,6 @@ export default function SettingsPanel({
   onSettingsChange,
   rootPaths,
 }: SettingsPanelProps) {
-  const { authStatus, clerk, user, initAuth } = useCloudStore(
-    useShallow((s) => ({ authStatus: s.authStatus, clerk: s.clerk, user: s.user, initAuth: s.initAuth })),
-  );
   const { t } = useTranslation();
   const [confirmModalState, setConfirmModalState] = useState<ConfirmModalState>({
     confirmText: t('settings.data.modals.confirmClear'),
@@ -1365,71 +1259,6 @@ export default function SettingsPanel({
                           </motion.div>
                         )}
 
-                        {aiProvider === 'cloud' && (
-                          <motion.div
-                            key="cloud"
-                            initial={{ opacity: 0, x: 10 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            exit={{ opacity: 0, x: -10 }}
-                            transition={{ duration: 0.2 }}
-                          >
-                            <Text variant={TextVariants.heading}>{t('settings.processing.ai.cloud.title')}</Text>
-                            <Text className="mt-1">{t('settings.processing.ai.cloud.description')}</Text>
-                            <Text as="ul" className="mt-3 space-y-1 list-disc list-inside">
-                              <li>{t('settings.processing.ai.cloud.feature1')}</li>
-                              <li>{t('settings.processing.ai.cloud.feature2')}</li>
-                              <li>{t('settings.processing.ai.cloud.feature3')}</li>
-                            </Text>
-
-                            <div className="mt-8">
-                              {authStatus === 'ready' && user && (
-                                <div className="p-6 bg-bg-primary rounded-xl border border-border-color shadow-inner">
-                                  <CloudDashboard />
-                                </div>
-                              )}
-
-                              {authStatus === 'ready' && !user && clerk && (
-                                <div className="w-full max-w-md">
-                                  <ClerkProvider
-                                    Clerk={clerk}
-                                    publishableKey={clerk.publishableKey}
-                                    routerPush={() => {}}
-                                    routerReplace={() => {}}
-                                  >
-                                    <SignInWhenReady />
-                                  </ClerkProvider>
-                                  <div className="mt-6">
-                                    <Text variant={TextVariants.small}>
-                                      {t('settings.processing.ai.cloud.signedOut.noAccount')}{' '}
-                                      <button
-                                        onClick={() => open('https://www.getrapidraw.com/cloud')}
-                                        className="text-accent hover:underline focus:outline-none"
-                                      >
-                                        {t('settings.processing.ai.cloud.signedOut.signup')}
-                                      </button>
-                                    </Text>
-                                  </div>
-                                </div>
-                              )}
-
-                              {(authStatus === 'idle' || authStatus === 'loading') && (
-                                <Text variant={TextVariants.small}>
-                                  {t('settings.processing.ai.cloud.statuses.connecting')}
-                                </Text>
-                              )}
-
-                              {authStatus === 'unsupported' && (
-                                <Text variant={TextVariants.small}>
-                                  {t('settings.processing.ai.cloud.statuses.unsupported')}
-                                </Text>
-                              )}
-
-                              {authStatus === 'unavailable' && (
-                                <Button onClick={initAuth}>{t('settings.processing.ai.cloud.statuses.retry')}</Button>
-                              )}
-                            </div>
-                          </motion.div>
-                        )}
                       </AnimatePresence>
                     </div>
                   </div>

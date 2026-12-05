@@ -1,29 +1,8 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/editor.jpg" alt="RapidRAW Editor">
-</p>
-
-<div align="center">
-
-[![Rust](https://img.shields.io/badge/rust-%23000000.svg?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![wgpu](https://img.shields.io/badge/wgpu-%23282C34.svg?style=for-the-badge&logo=webgpu&logoColor=white)](https://wgpu.rs/)
-[![React](https://img.shields.io/badge/react-%2320232a.svg?style=for-the-badge&logo=react&logoColor=%2361DAFB)](https://react.dev/)
-[![Tauri](https://img.shields.io/badge/Tauri-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
-[![AGPL-3.0](https://img.shields.io/badge/License-AGPL_v3-blue.svg?style=for-the-badge)](https://opensource.org/licenses/AGPL-3.0)
-[![GitHub stars](https://img.shields.io/github/stars/CyberTimon/RapidRAW?style=for-the-badge&logo=github&label=Stars)](https://github.com/CyberTimon/RapidRAW/stargazers)
-<br>
-[![www.getrapidraw.com](https://img.shields.io/badge/getrapidraw.com-%232ea44f?style=for-the-badge&logo=safari&logoColor=white)](https://www.getrapidraw.com)
-[![Instagram](https://img.shields.io/badge/Instagram-%23E4405F.svg?style=for-the-badge&logo=Instagram&logoColor=white)](https://www.instagram.com/timonkaech.photography/)
-[![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/cvFugZ2Hw8)
-
-</div>
-
 # RapidRAW
 
-> A beautiful, non-destructive, and GPU-accelerated RAW image editor built with performance in mind.
+An independently maintained build of RapidRAW for Tomas Liutvinas’s photography workflow. RapidRAW was originally created by Timon Käch and is licensed under the [AGPL-3.0](LICENSE).
 
-RapidRAW is a modern, high-performance alternative to Adobe Lightroom®. It delivers a simple, beautiful editing experience in a lightweight package for Windows, macOS, Linux, and Android.
-
-I started developing this project as a personal challenge when I was 18. My goal was to create a high-performance tool for my own photography workflow while deepening my understanding of React, WGSL and Rust.
+This checkout is the source for this build. Upstream changes are reviewed and integrated manually using the [fork maintenance guide](docs/FORK.md).
 
 ## How this fork differs from upstream
 
@@ -35,37 +14,12 @@ I started developing this project as a personal challenge when I was 18. My goal
 
 When merging upstream updates, review this list against the merged app and update it when a fork workflow changes. The [fork maintenance guide](docs/FORK.md) records the merge procedure and verification checklist.
 
-<table width="100%">
-  <tr>
-    <td width="50%" valign="top" align="center">
-      <br>
-      <a href="https://github.com/CyberTimon/RapidRAW/releases/latest">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/main/src-tauri/icons/full_res_original.png" alt="Download RapidRAW" height="96">
-      </a>
-      <h3>Download RapidRAW</h3>
-      <p>Get the latest release for Windows, macOS, Linux, and Android. Packaged and ready to run.</p>
-      <strong><a href="https://github.com/CyberTimon/RapidRAW/releases/latest">Download Latest Version →</a></strong>
-      <br><br>
-    </td>
-    <td width="50%" valign="top" align="center">
-      <br>
-      <a href="https://www.getrapidraw.com/docs/">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/main/src-tauri/icons/docs.png" alt="Read the Docs" height="96">
-      </a>
-      <h3>Read the Docs</h3>
-      <p>Learn how RapidRAW works with step-by-step tutorials, from adjustments to masking.</p>
-      <strong><a href="https://www.getrapidraw.com/docs/">View Tutorials & Docs →</a></strong>
-      <br><br>
-    </td>
-  </tr>
-</table>
-
 <details>
 <summary><strong>For Who Is This?</strong></summary>
 RapidRAW is for photographers who love to edit their photos in a <strong>clean, fast, and simple workflow</strong>. It prioritizes speed, a beautiful user interface, and powerful tools that let you achieve your creative color vision quickly.
 </details>
 <details>
-<summary><strong>Recent Changes</strong></summary>
+<summary><strong>Release history through this build’s upstream base</strong></summary>
 
 - **2026-11-07:** Rebuilt glow, halation and lens flare with realistic glare and aperture ghosts, rebuilt film grain, convert embedded ICC profiles of non-RAW images to sRGB, render previews at the real display size, and added the option to export the original alongside edits
 - **2026-11-06:** Added an interface scale setting for a compact UI, and fixed macOS context menus and canvas flicker when switching images
@@ -413,163 +367,6 @@ RapidRAW is for photographers who love to edit their photos in a <strong>clean, 
 
 ---
 
-## Showcase & Edits
-
-Watch RapidRAW in action:
-
-<p align="center">
-
-https://github.com/user-attachments/assets/4b9b932a-b18c-49d3-849f-e44d3bef0d12
-
-</p>
-
-<table width="100%">
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/library_view.jpg" alt="RapidRAW Library View" width="100%">
-      <br>
-      <strong>Library & Culling View</strong>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/editor_view.jpg" alt="RapidRAW Editor View" width="100%">
-      <br>
-      <strong>Editor View</strong>
-    </td>
-  </tr>
-</table>
-
-Explore example edits processed entirely within RapidRAW. You can download the `.rrdata` sidecar file for each image to inspect or apply the exact adjustment parameters.
-
-<details>
-<summary><strong>Before & After Edits</strong></summary>
-<br>
-
-<table width="100%">
-  <thead>
-    <tr>
-      <th width="30%" align="left">Edits & Sidecar File</th>
-      <th width="35%" align="center">Before</th>
-      <th width="35%" align="center">After</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td valign="top">
-        <h4>1. Frankfurt Skyline</h4>
-        <p>Sunset color grading, bridge and shadow recovery, tone curve adjustment, and urban warmth enhancement.</p>
-        <a href="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Frankfurt.rrdata"><strong>Download Frankfurt.rrdata</strong></a>
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Frankfurt_Before.jpg" alt="Frankfurt Before" width="100%">
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Frankfurt_After.jpg" alt="Frankfurt After" width="100%">
-      </td>
-    </tr>
-    <tr>
-      <td valign="top">
-        <h4>2. Gotthard Pass</h4>
-        <p>Atmospheric contrast, cloud dehaze, highlight compression, and selective warm split-toning on the terrain.</p>
-        <a href="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Gotthard.rrdata"><strong>Download Gotthard.rrdata</strong></a>
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Gotthard_Before.jpg" alt="Gotthard Before" width="100%">
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Gotthard_After.jpg" alt="Gotthard After" width="100%">
-      </td>
-    </tr>
-    <tr>
-      <td valign="top">
-        <h4>3. Saint Tropez Portrait</h4>
-        <p>AI Subject Masking for targeted portrait exposure lift, skin tone calibration, and golden hour coastal warmth.</p>
-        <a href="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Saint_Tropez.rrdata"><strong>Download Saint_Tropez.rrdata</strong></a>
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Saint_Tropez_Before.jpg" alt="Saint Tropez Before" width="100%">
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Saint_Tropez_After.jpg" alt="Saint Tropez After" width="100%">
-      </td>
-    </tr>
-    <tr>
-      <td valign="top">
-        <h4>4. Mallorca Coast</h4>
-        <p>HSL color mixer adjustments for rich ocean teals, local clarity boost on coastal rocks, and subtle exposure lift.</p>
-        <a href="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Mallorca.rrdata"><strong>Download Mallorca.rrdata</strong></a>
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Mallorca_Before.jpg" alt="Mallorca Before" width="100%">
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Mallorca_After.jpg" alt="Mallorca After" width="100%">
-      </td>
-    </tr>
-    <tr>
-      <td valign="top">
-        <h4>5. Moutathal Waterfall</h4>
-        <p>Moody forest grade with desaturated harsh greens, localized waterfall mask pop, and overall exposure reduction.</p>
-        <a href="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Moutathal.rrdata"><strong>Download Moutathal.rrdata</strong></a>
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Moutathal_Before.jpg" alt="Moutathal Before" width="100%">
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Moutathal_After.jpg" alt="Moutathal After" width="100%">
-      </td>
-    </tr>
-    <tr>
-      <td valign="top">
-        <h4>6. Nufenen Pass</h4>
-        <p>AgX tone mapping to recover sky highlights, shadow recovery on the car and road, and sunset peak illumination.</p>
-        <a href="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Nufenen.rrdata"><strong>Download Nufenen.rrdata</strong></a>
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Nufenen_Before.jpg" alt="Nufenen Before" width="100%">
-      </td>
-      <td align="center" valign="middle">
-        <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/Comparison/Nufenen_After.jpg" alt="Nufenen After" width="100%">
-      </td>
-    </tr>
-  </tbody>
-</table>
-
-</details>
-
-> If you like the showcased images and want to see more of my own photography, check out my Instagram: [**@timonkaech.photography**](https://www.instagram.com/timonkaech.photography/)
-
-## The Idea
-
-<table width="100%">
-  <tr>
-    <td width="25%" valign="middle" align="center">
-      <br>
-      <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/portrait.jpg" alt="Timon Käch" width="100%" style="border-radius: 8px;">
-      <br><br>
-      <strong>Timon Käch</strong><br>
-      <sub>Lucerne, Switzerland</sub><br>
-      <sub>Developer & Photographer</sub>
-      <br><br>
-    </td>
-    <td width="75%" valign="top">
-      <br>
-      <p>
-        As a photography enthusiast, I often found existing software to be sluggish and resource-heavy on my machine. I wanted a faster, simpler photo editing experience, so I decided to build my own. The goal was to create a tool that was not only fast but <strong>also helped me learn the details of digital image processing and camera technology</strong>.
-      </p>
-      <p>
-        I set an ambitious goal to rapidly build a functional, feature-rich application from an empty folder. This personal challenge pushed me to learn quickly and focus intensely on the core architecture and user experience.
-      </p>
-      <p>
-        The foundation is built on Rust for its safety and performance, and Tauri for its ability to create lightweight, cross-platform desktop apps with a web frontend. The entire image processing pipeline is offloaded to the GPU via WGPU and a custom WGSL shader, ensuring that even on complex edits with multiple masks, the UI remains fluid.
-      </p>
-      <p>
-        Curious how it works under the hood? The <strong><a href="https://www.getrapidraw.com/docs/technical/pipeline">Technical Reference</a></strong> explains the whole pipeline and the math behind it, from RAW decoding, demosaicing and highlight reconstruction to every slider, the AI models and the depth effects, with formulas and example images.
-      </p>
-      <br>
-    </td>
-  </tr>
-</table>
-
 ## Key Features
 
 <table width="100%">
@@ -719,22 +516,9 @@ RapidRAW is fully translated into the following 17 languages:
 
 </details>
 
-## Current Priorities
+## AI tools
 
-Here is an outlook on what is actively being developed and planned for the coming months:
-
-- **Astrophotography Stacking:** Implementing GPU-accelerated star alignment and stacking (mean, median, sigma-clipping) to merge multi-exposure night sky sequences into 32-bit linear composites.
-- **Bug Fixes & Stability:** Continuous memory optimization, resolving OS-specific crashes (such as Linux Wayland/WebKit edge cases), and refining GPU processing backend auto-selection for seamless performance across all platforms.
-- **RapidRAW Cloud:** Refining the newly launched cloud inpainting service based on early feedback, with a focus on speed and quality for large removals.
-- **Performance & Algorithm Refinements:** Further optimizing processing speed on older GPU architectures, refining Fujifilm X-Trans sensor demosaicing algorithms, and expanding UI responsiveness on mobile/Android devices.
-
-## AI Strategy
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/inpainting.gif" alt="RapidRAW AI Inpainting" width="100%">
-</p>
-
-I've designed RapidRAW's AI architecture with absolute flexibility, privacy, and user choice in mind. Whether you want a purely traditional RAW workflow without any neural networks, fast local automation, powerful self-hosting, or simple cloud convenience, you have four distinct ways to use RapidRAW:
+The app offers built-in local AI, a self-hosted AI Connector, and an AI-free mode. Some local AI features download model files on first use.
 
 ### 1. Built-in AI Tools (Local & Free)
 
@@ -749,7 +533,7 @@ These features are integrated directly into RapidRAW and run entirely on your lo
 
 ### 2. Self-Hosted Integration with ComfyUI (Local & Free)
 
-For users with a capable GPU who want maximum control over generative features, RapidRAW connects directly to your local [ComfyUI](https://github.com/comfyanonymous/ComfyUI) server through the [**RapidRAW-AI-Connector**](https://github.com/CyberTimon/RapidRAW-AI-Connector).
+For users with a capable GPU who want maximum control over generative features, RapidRAW can connect to a locally configured AI Connector that runs [ComfyUI](https://github.com/comfyanonymous/ComfyUI) workflows.
 
 **Why this approach?** The AI Connector acts as a high-performance middleware that handles image caching, workflow injection, and coordination. Instead of transferring the entire high-resolution image for every edit, the full image is cached once; subsequent generative tweaks transfer only the tiny mask and prompt.
 
@@ -757,16 +541,7 @@ For users with a capable GPU who want maximum control over generative features, 
 - **Cost-Free Power:** Utilize your existing GPU for heavy generative edits without subscriptions.
 - **Custom Workflow Selection:** Import your own ComfyUI node graphs and workflows into RapidRAW-AI-Connector.
 
-### 3. Optional Cloud Service (Subscription)
-
-To be clear: **core software functionality is never locked behind a paywall.** All features remain free if you use built-in tools or choose to self-host.
-
-However, not everyone has access to a powerful GPU or wants the technical overhead of configuring and maintaining a local ComfyUI server. For users who prefer seamless convenience, RapidRAW offers an optional **[RapidRAW Cloud](https://www.getrapidraw.com/cloud) subscription for $14/month**:
-
-- **Turnkey Setup:** No local server or model weights to download. Just log in and run high-end inpainting/generative tools immediately.
-- **Support Indie Development:** Subscribing is the best way to directly fund continuous development, updates, and maintenance.
-
-### 4. AI-Free Mode (Local & Distraction-Free)
+### 3. AI-Free Mode (Local & Distraction-Free)
 
 For purists, contest photographers, or those with ethical or privacy-related objections to AI tools, RapidRAW can function as a **purely traditional, non-AI RAW editor** with a single toggle in **Settings → General**:
 
@@ -775,15 +550,6 @@ For purists, contest photographers, or those with ethical or privacy-related obj
 - **Non-Destructive Compatibility:** Any existing AI masks or edits in previously edited sidecar files (`.rrdata`) will still render faithfully without breaking your library.
 
 ---
-
-### Strategy Comparison
-
-| Feature      | Built-in AI (Free)             | Self-Hosted (ComfyUI)               | Optional Cloud Service  | AI-Free Mode                            |
-| :----------- | :----------------------------- | :---------------------------------- | :---------------------- | :-------------------------------------- |
-| **Cost**     | Free, included                 | Free (requires your own GPU)        | $14 / month             | Free, included                          |
-| **Setup**    | None                           | Manual ComfyUI / AI Connector setup | None (Just log in)      | Single switch in Settings               |
-| **Privacy**  | 100% Local execution           | 100% Local / Self-hosted            | Processed via Cloud API | 100% Local (Zero AI execution)          |
-| **Use Case** | Everyday workflow acceleration | Maximum control for power users     | Maximum convenience     | Traditional editing & contest workflows |
 
 ## Initial Development Log
 
@@ -811,33 +577,11 @@ This project began as an intensive sprint to build the core functionality. Here'
 
 ## Getting Started
 
-You have two options to run RapidRAW:
-
-**1. Download the Latest Release (Recommended)**
-
-The [**download page**](https://www.getrapidraw.com/download) picks the right file for your system. All builds are also on the [**Releases**](https://github.com/CyberTimon/RapidRAW/releases) page.
-
-**Windows & macOS:**
-
-- Grab the installer or application bundle for your operating system from the [**download page**](https://www.getrapidraw.com/download).
-
-**Linux:**
-
-- The official Flatpak package supports all Linux distributions and is available on [**Flathub**](https://flathub.org/apps/io.github.CyberTimon.RapidRAW).
-- On Debian-based distributions, install the `.deb` package from the [**download page**](https://www.getrapidraw.com/download).
-- On Arch-based distributions, use the [`rapidraw-bin`](https://aur.archlinux.org/packages/rapidraw-bin) package from the AUR.
-
-**Android:**
-
-- Install the `.apk` from the [**download page**](https://www.getrapidraw.com/download). Requires a 64-bit ARM device with Android 7.0 or newer.
-
-**2. Build from Source**
-
-If you want to build the project yourself, you'll need to have [Rust](https://www.rust-lang.org/tools/install) and [Node.js](https://nodejs.org/) installed.
+To build this checkout, install [Rust](https://www.rust-lang.org/tools/install) and [Node.js](https://nodejs.org/).
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/CyberTimon/RapidRAW.git
+git clone https://github.com/TomasLiutvinas/RapidRAW.git
 cd RapidRAW
 
 # 2. Install frontend dependencies
@@ -904,7 +648,6 @@ RapidRAW includes camera tethering for studio, portrait, and product photography
     </td>
     <td width="35%" valign="top" align="center">
       <br>
-      <img src="https://raw.githubusercontent.com/CyberTimon/RapidRAW/assets/.github/assets/tethering.jpeg" alt="RapidRAW Camera Tethering Setup" width="100%" style="border-radius: 8px;">
       <br><br>
       <strong>Live Camera Tethering</strong><br>
       <sub>Sony α7 III connected with real-time Live View</sub>
@@ -972,7 +715,7 @@ sudo dnf install libgphoto2-devel pkgconf-pkg-config
 
 </details>
 
-After installing the system dependencies, download the corresponding tethering build from the [download page](https://www.getrapidraw.com/download#tethering), or run/build from source using the `tethering` feature flag.
+After installing the system dependencies, run or build this checkout with the `tethering` feature flag.
 
 ## Command Line Interface (CLI)
 
@@ -1067,8 +810,6 @@ WEBKIT_DISABLE_COMPOSITING_MODE=1 RapidRAW
 
 This issue is related to **WebKit** and **NVIDIA drivers**, not RapidRAW directly. Switching to **X11** or using **AMD / Intel GPUs** may also help.
 
-See [#306](https://github.com/CyberTimon/RapidRAW/issues/306) for more information.
-
 </details>
 
 <details>
@@ -1087,8 +828,6 @@ This option is still experimental on Linux. It is not available on **X11**.
 ## Contributing
 
 I’m really grateful for any contributions you make to RapidRAW! Whether you’re reporting a bug, suggesting a new feature, or submitting a pull request - your input helps shape the project and makes it better for everyone. Don’t hesitate to open an issue or share your ideas.
-
-Before diving into the code, the **[Technical Reference](https://www.getrapidraw.com/docs/technical/pipeline)** is a good starting point. It describes every stage of the processing pipeline, which source files implement it, and how the individual algorithms work.
 
 ### Image format issues
 
@@ -1129,18 +868,8 @@ A huge thank you to the following projects and tools that were very important in
 - **[spektrafilm](https://github.com/andreavolpato/spektrafilm):** For the spectrally-based film emulation LUTs by Andrea Volpato, used to power RapidRAW's built-in film emulations.
 - **You:** For using and supporting RapidRAW. Your interest keeps this project alive and evolving.
 
-## Support the Project
-
-As a young developer balancing this project with an apprenticeship, your support means the world. If RapidRAW has a place in your workflow, a donation buys me more time to work on it, new gear to test it with, and days outdoors with my camera, which is where most new ideas for RapidRAW start.
-
-- **Ko-fi:** [Donate on Ko-fi](https://ko-fi.com/cybertimon)
-- **Crypto:**
-  - BTC: `36yHjo2dkBwQ63p3YwtqoYAohoZhhUTkCJ` (min. 0.0001)
-  - ETH: `0x597e6bdb97f3d0f1602b5efc8f3b7beb21eaf74a` (min. 0.005)
-  - SOL: `CkXM3C777S8iJX9h3MGSfwGxb85Yx7GHmynQUFSbZXUL` (min. 0.01)
-
 ## License & Philosophy
 
-This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. I chose this license to ensure that RapidRAW and any of its derivatives will always remain open-source and free for the community. It protects the project from being used in closed-source commercial software, ensuring that improvements benefit everyone.
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. The license and original project credits are retained in this fork.
 
 See the [LICENSE](LICENSE) file for more details.
