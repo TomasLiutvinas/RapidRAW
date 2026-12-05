@@ -1,0 +1,4 @@
+interface:
+  display_name: "Update RapidRAW from Upstream"
+  short_description: "Review and integrate selected RapidRAW updates"
+  default_prompt: "Use $update-from-upstream to review changes for my RapidRAW fork and explain which ones are worth bringing in."
