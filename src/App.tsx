@@ -13,7 +13,6 @@ import { motion } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useCloudStore } from './store/useCloudStore';
 import { ToastContainer, toast, Slide } from 'react-toastify';
 import i18n from 'i18next';
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, MeasuringStrategy } from '@dnd-kit/core';
@@ -1030,7 +1029,7 @@ function App() {
         case Panel.Presets:
           return (
             <LookPanelFrame browsable>
-              <PresetsPanel onNavigateToCommunity={() => setUI({ activeView: 'community' })} />
+              <PresetsPanel />
             </LookPanelFrame>
           );
         case Panel.Tethering:
@@ -1556,10 +1555,6 @@ function App() {
 }
 
 const AppWrapper = () => {
-  useEffect(() => {
-    useCloudStore.getState().initAuth();
-  }, []);
-
   return (
     <ContextMenuProvider>
       <App />

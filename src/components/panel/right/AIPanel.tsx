@@ -1,3 +1,4 @@
+import { useSettingsStore } from '../../../store/useSettingsStore';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -67,7 +68,6 @@ import AiModelDownloadNotice from '../../ui/AiModelDownloadNotice';
 import { useUIStore } from '../../../store/useUIStore';
 import { useEditorActions } from '../../../hooks/useEditorActions';
 import { useAiMasking } from '../../../hooks/useAiMasking';
-import { useCloudUsage } from '../../../hooks/useCloudUsage';
 import { useDelayedLoading } from '../../../hooks/useDelayedLoading';
 import ToolTile from '../../ui/ToolTile';
 import { StampControls, useVideoRetouch } from '../../../store/videoIntegration';
@@ -274,17 +274,11 @@ const CloneHealControls = ({
 interface ConnectionStatusProps {
   aiProvider: string;
   isAIConnectorConnected: boolean;
-  isSignedIn: boolean;
-  isPro: boolean;
-  cloudUsage: { requests: number; limit: number; month: string } | null;
 }
 
 const ConnectionStatus = ({
   aiProvider,
   isAIConnectorConnected,
-  isSignedIn,
-  isPro,
-  cloudUsage,
 }: ConnectionStatusProps) => {
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
@@ -294,42 +288,7 @@ const ConnectionStatus = ({
   let titleText: string;
   let hoverContent: React.ReactNode;
 
-  if (aiProvider === 'cloud') {
-    titleText = t('editor.ai.connection.cloudLabel');
-    if (isSignedIn && isPro) {
-      statusColor = 'bg-green-500';
-      statusText = t('editor.ai.connection.ready');
-
-      const reqs = cloudUsage?.requests ?? 0;
-      const limit = cloudUsage?.limit ?? 200;
-      const percent = Math.min(100, (reqs / limit) * 100);
-
-      hoverContent = (
-        <div className="w-full mt-1">
-          <div className="flex justify-between items-center mb-1.5">
-            <Text variant={TextVariants.small}>{t('editor.ai.connection.monthlyUsage')}</Text>
-            <Text variant={TextVariants.small}>
-              {t('settings.processing.ai.cloud.signedIn.usageStats', { requests: reqs, limit: limit })}
-            </Text>
-          </div>
-          <div className="w-full bg-bg-tertiary rounded-full h-1.5 border border-border-color">
-            <div
-              className="bg-accent h-1.5 rounded-full transition-all duration-500"
-              style={{ width: `${percent}%` }}
-            />
-          </div>
-        </div>
-      );
-    } else if (isSignedIn && !isPro) {
-      statusColor = 'bg-red-500';
-      statusText = t('editor.ai.connection.upgradeRequired');
-      hoverContent = <Text variant={TextVariants.small}>{t('editor.ai.connection.proRequiredDesc')}</Text>;
-    } else {
-      statusColor = 'bg-red-500';
-      statusText = t('editor.ai.connection.notLoggedIn');
-      hoverContent = <Text variant={TextVariants.small}>{t('editor.ai.connection.loginRequiredDesc')}</Text>;
-    }
-  } else if (aiProvider === 'ai-connector') {
+  if (aiProvider === 'ai-connector') {
     titleText = t('editor.ai.connection.connectorLabel');
     if (isAIConnectorConnected) {
       statusColor = 'bg-green-500';
@@ -436,7 +395,7 @@ export default function AIPanel() {
     handleCancelAiTask,
   } = useAiMasking();
 
-  const { cloudUsage, isSignedIn, isPro, aiProvider } = useCloudUsage();
+  const aiProvider = useSettingsStore((state) => state.appSettings?.aiProvider ?? 'cpu');
   const isAiFree = aiProvider === 'ai-free';
   const stampsOnly = useVideoRetouch();
   const touchUpTypes = stampsOnly ? [] : AI_TOUCH_UP_TYPES;
@@ -444,7 +403,7 @@ export default function AIPanel() {
   const creationGroups = [AI_DIRECT_PATCH_TYPES, touchUpTypes, generativeTypes].filter((types) => types.length > 0);
 
   const isGenerativeAvailable =
-    (aiProvider === 'cloud' && isSignedIn && isPro) || (aiProvider === 'ai-connector' && isAIConnectorConnected);
+    (aiProvider === 'ai-connector' && isAIConnectorConnected);
 
   const hasAnyActiveAiTask = Object.keys(activeAiTasks).length > 0;
 
@@ -1150,9 +1109,6 @@ export default function AIPanel() {
               <ConnectionStatus
                 aiProvider={aiProvider}
                 isAIConnectorConnected={isAIConnectorConnected}
-                isSignedIn={!!isSignedIn}
-                isPro={!!isPro}
-                cloudUsage={cloudUsage}
               />
             </div>
           )}
@@ -2009,7 +1965,6 @@ function SettingsPanel({
   const [useFastInpaint, setUseFastInpaint] = useState(!isGenerativeAvailable);
   const prevContainerId = useRef<string | null>(null);
 
-  const isCloud = aiProvider === 'cloud';
   const isContainerRunning = Boolean(activeAiTasks[displayContainer.id]) || Boolean(displayContainer.isLoading);
 
   useEffect(() => {
@@ -2042,7 +1997,7 @@ function SettingsPanel({
 
   const handleGenerateClick = () => {
     if (!container) return;
-    const finalPrompt = isCloud ? '' : prompt;
+    const finalPrompt = prompt;
     updateContainer(container.id, { prompt: finalPrompt });
     onGenerativeReplace(container.id, finalPrompt, useFastInpaint);
   };
@@ -2080,7 +2035,7 @@ function SettingsPanel({
               />
 
               <AnimatePresence>
-                {!useFastInpaint && !isCloud && (
+                {!useFastInpaint && (
                   <motion.div
                     animate={{ opacity: 1, height: 'auto', marginTop: '0.75rem' }}
                     className="overflow-hidden"

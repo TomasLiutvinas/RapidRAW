@@ -178,25 +178,12 @@ pub fn run() {
         }
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    {
-        builder = builder
-            .plugin(tauri_plugin_store::Builder::new().build())
-            .plugin(
-                tauri_plugin_clerk::ClerkPluginBuilder::new()
-                    .publishable_key("pk_live_Y2xlcmsuZ2V0cmFwaWRyYXcuY29tJA".to_string())
-                    .with_tauri_store()
-                    .build(),
-            );
-    }
-
     builder
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(PinchZoomDisablePlugin)
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Resized(size) => {
@@ -661,8 +648,6 @@ pub fn run() {
             adjustments::lut_processing::import_luts,
             adjustments::lut_processing::remove_lut,
             adjustments::lut_processing::generate_lut_previews,
-            library::presets::fetch_community_presets,
-            library::presets::generate_all_community_previews,
             library::file_ops::save_temp_file,
             render::commands::get_image_dimensions,
             platform::main_window::frontend_ready,
@@ -764,7 +749,6 @@ pub fn run() {
             library::presets::handle_import_legacy_presets_from_file,
             library::presets::handle_import_presets_from_files,
             library::presets::handle_export_presets_to_file,
-            library::presets::save_community_preset,
             library::sidecars::clear_all_sidecars,
             library::thumbnails::clear_thumbnail_cache,
             app::storage::get_storage_usage,

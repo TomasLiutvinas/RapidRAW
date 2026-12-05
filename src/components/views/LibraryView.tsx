@@ -1,7 +1,6 @@
 import { useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
-import CommunityPage from '../panel/CommunityPage';
 import MainLibrary from '../panel/MainLibrary';
 import BottomBar from '../panel/BottomBar';
 
@@ -79,13 +78,7 @@ export default function LibraryView({
   handleResetAdjustments,
   requestThumbnails,
 }: LibraryViewProps) {
-  const { activeView, setUI } = useUIStore(
-    useShallow((state) => ({
-      activeView: state.activeView,
-      setUI: state.setUI,
-    })),
-  );
-
+  const setUI = useUIStore((state) => state.setUI);
   const {
     rootPaths,
     cardBrowseRoot,
@@ -110,10 +103,9 @@ export default function LibraryView({
     })),
   );
 
-  const { appSettings, supportedTypes, theme, handleSettingsChange } = useSettingsStore(
+  const { appSettings, theme, handleSettingsChange } = useSettingsStore(
     useShallow((state) => ({
       appSettings: state.appSettings,
-      supportedTypes: state.supportedTypes,
       theme: state.theme,
       handleSettingsChange: state.handleSettingsChange,
     })),
@@ -133,62 +125,51 @@ export default function LibraryView({
     () => handleImportClick(currentFolderPath as string),
     [handleImportClick, currentFolderPath],
   );
-  const handleNavigateToCommunity = useCallback(() => setUI({ activeView: 'community' }), [setUI]);
 
   return (
     <div className="flex flex-row grow h-full min-h-0">
       <div className="flex-1 flex flex-col min-w-0 gap-2">
-        {activeView === 'community' ? (
-          <CommunityPage
-            onBackToLibrary={() => setUI({ activeView: 'library' })}
-            supportedTypes={supportedTypes}
-            imageList={sortedImageList}
-            currentFolderPath={currentFolderPath}
-          />
-        ) : (
-          <MainLibrary
-            hasUnfilteredImages={imageList.length > 0}
-            activePath={libraryActivePath}
-            aiModelDownloadStatus={aiModelDownloadStatus}
-            aiTaggingJob={aiTaggingJob}
-            appSettings={appSettings}
-            currentFolderPath={currentFolderPath}
-            groupBadgeInfo={groupBadgeInfo}
-            imageList={sortedImageList}
-            imageRatings={imageRatings}
-            importState={importState}
-            isLoading={isViewLoading}
-            isTreeLoading={isTreeLoading}
-            isAndroid={isAndroid}
-            libraryViewMode={libraryViewMode}
-            multiSelectedPaths={multiSelectedPaths}
-            onClearSelection={handleClearSelection}
-            onContextMenu={handleThumbnailContextMenu}
-            onNavigateToFolder={handleNavigateToFolder}
-            onSelectAlbum={handleSelectAlbum}
-            onOpenLibrary={handleOpenLibrary}
-            onEmptyAreaContextMenu={handleMainLibraryContextMenu}
-            onGoHome={handleGoHome}
-            onImageClick={handleLibraryImageSingleClick}
-            onImageDoubleClick={handleImageSelect}
-            onImportClick={handleMainLibraryImportClick}
-            onLibraryRefresh={handleLibraryRefresh}
-            onSavePhotoOrder={handleSavePhotoOrder}
-            onOpenFolder={handleOpenFolder}
-            onBrowseCard={handleBrowseCard}
-            cardBrowseRoot={cardBrowseRoot}
-            onSettingsChange={handleSettingsChange}
-            onThumbnailAspectRatioChange={setThumbnailAspectRatio}
-            onThumbnailSizeChange={setThumbnailSize}
-            onRequestThumbnails={requestThumbnails}
-            rootPaths={rootPaths}
-            setLibraryViewMode={setLibraryViewMode}
-            theme={theme}
-            thumbnailAspectRatio={thumbnailAspectRatio}
-            thumbnailSize={thumbnailSize}
-            onNavigateToCommunity={handleNavigateToCommunity}
-          />
-        )}
+        <MainLibrary
+          hasUnfilteredImages={imageList.length > 0}
+          activePath={libraryActivePath}
+          aiModelDownloadStatus={aiModelDownloadStatus}
+          aiTaggingJob={aiTaggingJob}
+          appSettings={appSettings}
+          currentFolderPath={currentFolderPath}
+          groupBadgeInfo={groupBadgeInfo}
+          imageList={sortedImageList}
+          imageRatings={imageRatings}
+          importState={importState}
+          isLoading={isViewLoading}
+          isTreeLoading={isTreeLoading}
+          isAndroid={isAndroid}
+          libraryViewMode={libraryViewMode}
+          multiSelectedPaths={multiSelectedPaths}
+          onClearSelection={handleClearSelection}
+          onContextMenu={handleThumbnailContextMenu}
+          onNavigateToFolder={handleNavigateToFolder}
+          onSelectAlbum={handleSelectAlbum}
+          onOpenLibrary={handleOpenLibrary}
+          onEmptyAreaContextMenu={handleMainLibraryContextMenu}
+          onGoHome={handleGoHome}
+          onImageClick={handleLibraryImageSingleClick}
+          onImageDoubleClick={handleImageSelect}
+          onImportClick={handleMainLibraryImportClick}
+          onLibraryRefresh={handleLibraryRefresh}
+          onSavePhotoOrder={handleSavePhotoOrder}
+          onOpenFolder={handleOpenFolder}
+          onBrowseCard={handleBrowseCard}
+          cardBrowseRoot={cardBrowseRoot}
+          onSettingsChange={handleSettingsChange}
+          onThumbnailAspectRatioChange={setThumbnailAspectRatio}
+          onThumbnailSizeChange={setThumbnailSize}
+          onRequestThumbnails={requestThumbnails}
+          rootPaths={rootPaths}
+          setLibraryViewMode={setLibraryViewMode}
+          theme={theme}
+          thumbnailAspectRatio={thumbnailAspectRatio}
+          thumbnailSize={thumbnailSize}
+        />
         {rootPaths && rootPaths.length > 0 && (
           <BottomBar
             isCopied={isCopied}

@@ -1243,6 +1243,11 @@ fn read_settings_from_disk(app_handle: &AppHandle) -> Result<AppSettings, String
     let default_included = default_included_adjustments();
     let mut settings_modified = false;
 
+    if settings.ai_provider.as_deref() == Some("cloud") {
+        settings.ai_provider = Some("cpu".to_string());
+        settings_modified = true;
+    }
+
     if settings.root_folders.is_empty()
         && let Some(last) = &settings.last_root_path
     {
@@ -1326,6 +1331,9 @@ pub fn set_ui_scale(scale: f64, app_handle: AppHandle) {
 
 #[tauri::command]
 pub fn save_settings(mut settings: AppSettings, app_handle: AppHandle) -> Result<(), String> {
+    if settings.ai_provider.as_deref() == Some("cloud") {
+        settings.ai_provider = Some("cpu".to_string());
+    }
     let previous = load_settings(app_handle.clone()).ok();
     let previous_gpu_acceleration = previous
         .as_ref()
